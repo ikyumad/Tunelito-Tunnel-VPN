@@ -26,7 +26,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -746,6 +746,12 @@ class App:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        # Fica oculta até o primeiro desenho terminar (ver _show_window): a janela já
+        # aparece pronta, na proporção certa, sem um piscar vazio.
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
         self.root.title(APP_TITLE)
         apply_window_icon(self.root, default=True)
         self.root.configure(bg=THEMES["claro"]["bg"])
@@ -803,6 +809,9 @@ class App:
         self._logo_cache: dict = {}
         self._icon_cache: dict = {}
         self._img_cache: dict = {}
+        self._card_pre: dict = {}
+        self._pre_pending: set = set()
+        self._pre_gen = 0
         self._last_draw_key = None
         self._hover_map: dict = {}
         self._anims: dict = {}
@@ -835,6 +844,12 @@ class App:
 
         self._init_fonts()
         self._build_ui()
+        # Logotipo dos dois temas já carregado: a troca de tema não espera o disco.
+        for _name in ("claro", "escuro"):
+            try:
+                self._load_logo(46, THEMES[_name]["logo"])
+            except Exception:
+                pass
         self._apply_theme()
         self._bind_events()
         self._start_tray()
@@ -902,7 +917,8 @@ class App:
         self._search_win = self.canvas.create_window(0, 0, window=self.search_entry, anchor="nw", tags=("win",))
         self._ph_win = self.canvas.create_window(0, 0, window=self.search_ph, anchor="nw", tags=("win",))
         self._log_win = self.canvas.create_window(0, 0, window=self.log_text, anchor="nw", tags=("win",))
-        self.root.geometry("1056x901+432+70")
+        self._win_size = (1056, 901)
+        self.root.geometry(f"{self._win_size[0]}x{self._win_size[1]}+432+70")
         self.root.minsize(940, 800)
 
     def _bind_events(self) -> None:
@@ -1128,7 +1144,9 @@ class App:
             box, radius=radius, fill=fill or None, outline=outline or None,
             width=max(1, int(round(width * S))) if outline else 0,
         )
-        im = im.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
+        # Média de área (BOX) na redução 4x: ~2x mais rápido que LANCZOS e sem os
+        # artefatos de ringing nas bordas arredondadas.
+        im = im.resize((w + 2 * pad, h + 2 * pad), Image.BOX)
         photo = ImageTk.PhotoImage(im)
         self._img_cache[key] = (photo, pad)
         return photo, pad
@@ -1176,37 +1194,91 @@ class App:
     def _circle(self, cv: tk.Canvas, cx, cy, r, fill, tags=()):
         return cv.create_image(round(cx), round(cy), image=self._circle_photo(fill, r), anchor="center", tags=tags)
 
+    def _card_image(self, w: int, h: int, r: int, theme_name: str):
+        """Cartão (sombra + corpo) como imagem PIL. Não toca no Tk: pode rodar em thread."""
+        t = THEMES[theme_name]
+        pad = 16
+        # Sombra já na resolução final (é desfocada de qualquer forma): ~15x mais rápida
+        # que desenhar a sombra em 4x e reduzir.
+        sh = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
+        alpha = 105 if theme_name == "claro" else 175
+        ImageDraw.Draw(sh).rounded_rectangle(
+            [pad, pad + 4, pad + w - 1, pad + h + 3],
+            radius=r, fill=_hex_rgba(t["shadow"], alpha),
+        )
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=6))
+        # Corpo com supersampling 4x e redução por média de área (BOX): borda suave e rápida.
+        S = 4
+        body = Image.new("RGBA", ((w + 2 * pad) * S, (h + 2 * pad) * S), (0, 0, 0, 0))
+        ImageDraw.Draw(body).rounded_rectangle(
+            [pad * S, pad * S, (pad + w) * S - 1, (pad + h) * S - 1],
+            radius=r * S, fill=t["card"], outline=t["card_border"], width=S,
+        )
+        body = body.resize((w + 2 * pad, h + 2 * pad), Image.BOX)
+        sh.alpha_composite(body)
+        return sh, pad
+
     def _card(self, x0, y0, x1, y1, r=16) -> None:
         t = self.t
         w, h = int(round(x1 - x0)), int(round(y1 - y0))
         key = ("card", w, h, r, t["card"], t["card_border"], t["shadow"], self.theme_name)
         cached = self._img_cache.get(key)
         if cached is None:
-            S = 4
-            pad = 16
-            W, H = (w + 2 * pad) * S, (h + 2 * pad) * S
-            base = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-            alpha = 105 if self.theme_name == "claro" else 175
-            ImageDraw.Draw(sh).rounded_rectangle(
-                [pad * S, (pad + 4) * S, (pad + w) * S - 1, (pad + h + 4) * S - 1],
-                radius=r * S, fill=_hex_rgba(t["shadow"], alpha),
-            )
-            sh = sh.filter(ImageFilter.GaussianBlur(radius=6 * S))
-            base.alpha_composite(sh)
-            ImageDraw.Draw(base).rounded_rectangle(
-                [pad * S, pad * S, (pad + w) * S - 1, (pad + h) * S - 1],
-                radius=r * S, fill=t["card"], outline=t["card_border"], width=S,
-            )
-            base = base.resize((w + 2 * pad, h + 2 * pad), Image.LANCZOS)
-            cached = (ImageTk.PhotoImage(base), pad)
+            im = self._card_pre.pop(key, None)
+            if im is None:
+                im, pad = self._card_image(w, h, r, self.theme_name)
+            else:
+                pad = 16
+            cached = (ImageTk.PhotoImage(im), pad)
             self._img_cache[key] = cached
         photo, pad = cached
         self.canvas.create_image(x0 - pad, y0 - pad, image=photo, anchor="nw", tags=("draw",))
 
+    def _prefetch_cards(self) -> None:
+        """Pré-renderiza em segundo plano os cartões do outro tema (troca de tema instantânea)."""
+        other = "escuro" if self.theme_name == "claro" else "claro"
+        t = THEMES[other]
+        jobs = []
+        for name in ("status", "apps", "log"):
+            x0, y0, x1, y1 = self.lay[name]
+            w, h = int(round(x1 - x0)), int(round(y1 - y0))
+            key = ("card", w, h, 16, t["card"], t["card_border"], t["shadow"], other)
+            if key not in self._img_cache and key not in self._card_pre and key not in self._pre_pending:
+                jobs.append((key, w, h))
+        if not jobs:
+            return
+        self._pre_gen += 1
+        gen = self._pre_gen
+        self._pre_pending = {k for k, _, _ in jobs}
+
+        def work():
+            for key, w, h in jobs:
+                if gen != self._pre_gen:
+                    return
+                try:
+                    im, _ = self._card_image(w, h, 16, other)
+                except Exception:
+                    im = None
+                if gen != self._pre_gen:
+                    return
+                if im is not None:
+                    self._card_pre[key] = im
+                    while len(self._card_pre) > 12:
+                        self._card_pre.pop(next(iter(self._card_pre)))
+                self._pre_pending.discard(key)
+
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except Exception:
+            self._pre_pending = set()
+
     def _compute_layout(self) -> dict:
-        W = max(self.canvas.winfo_width(), 900)
-        H = max(self.canvas.winfo_height(), 760)
+        W, H = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if not self.canvas.winfo_ismapped() or W < 900 or H < 760:
+            # Janela ainda não apareceu (ou o canvas ainda não recebeu o tamanho real):
+            # usa o tamanho inicial (o mesmo de _build_ui) para o primeiro desenho já
+            # sair na proporção certa, sem precisar redesenhar depois.
+            W, H = self._win_size
         self.W, self.H = W, H
         x0, x1 = 22, W - 22
         wrap = max(200, (x1 - x0) - 44)
@@ -1236,9 +1308,16 @@ class App:
         cv = self.canvas
         cv.delete("draw")
         self._reset_btn_dy("action_bg", "retry_bg", "ubuntu_bg", "refresh_bg", "add_bg", "adv_bg", "theme_bg", "lang_bg")
-        draw_key = (self.W, self.H, self.theme_name, self.lang)
+        # As chaves do cache já incluem cores e tamanhos, então trocar de tema ou de
+        # idioma não precisa descartar nada: só um tamanho novo invalida o cache.
+        draw_key = (self.W, self.H)
         if draw_key != self._last_draw_key:
             self._last_draw_key = draw_key
+            self._img_cache.clear()
+            self._card_pre.clear()
+            self._pre_pending.clear()
+            self._pre_gen += 1
+        if len(self._img_cache) > 600:
             self._img_cache.clear()
         cv.configure(bg=self.t["bg"])
         self._draw_header()
@@ -1250,6 +1329,7 @@ class App:
         self._place_widgets()
         self._render_apps_list()
         self._update_log_thumb()
+        self._prefetch_cards()
 
     def _draw_header(self) -> None:
         t = self.t
@@ -1282,8 +1362,8 @@ class App:
         cx = lx1 - 12 - 5
         cv.create_line(cx - 4, by + 18, cx, by + 23, cx + 4, by + 18, fill=t["text_muted"], width=1.8, capstyle="round", joinstyle="round", tags=("draw", "lang_btn"))
 
-    def _load_logo(self, height: int):
-        path = self.t["logo"]
+    def _load_logo(self, height: int, path=None):
+        path = path or self.t["logo"]
         key = (str(path), height)
         if key in self._logo_cache:
             return self._logo_cache[key]

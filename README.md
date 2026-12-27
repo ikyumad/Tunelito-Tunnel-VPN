@@ -3,7 +3,7 @@
 [![Licença: GPL-3.0](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue.svg)](LICENSE)
 [![Windows 11](https://img.shields.io/badge/Windows-11%20x64-0078D6?logo=windows&logoColor=white)](#o-que-voc%C3%AA-precisa)
 ![Idiomas](https://img.shields.io/badge/idiomas-20-orange)
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.0-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.1-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
 
 **Português (Brasil)** · [English](#english)
 
@@ -55,11 +55,11 @@ flowchart LR
 
 ### 1. Baixe o instalador
 
-Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.0.exe`**.
+Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.1.exe`**.
 
 ### 2. Execute o instalador
 
-Dê dois cliques em `Tunelito-Setup-1.0.0.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
+Dê dois cliques em `Tunelito-Setup-1.0.1.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
 
 O instalador cria:
 - o atalho **Tunelito** na Área de Trabalho e no Menu Iniciar;
@@ -158,7 +158,7 @@ Requisitos: Windows 11 x64, Python 3.11+ (testado com 3.13), Pillow, PyInstaller
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # gera dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.0.exe
+python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.1.exe
 ```
 
 O build baixa o release oficial do **sing-box 1.14.11** (com verificação de SHA-256) e o **rcedit**, renomeia o sing-box para `tunelito-tunnel.exe` e aplica o ícone/metadados do Tunelito. O `Tunelito.exe` é gerado com PyInstaller (`--onedir --windowed`), com o arquivo de versão `build/version_info.txt` e o ícone `assets/icon.ico`.
@@ -256,9 +256,9 @@ flowchart LR
 
 ### How to install (step by step)
 
-**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.0.exe`**.
+**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.1.exe`**.
 
-**2. Run the installer.** Double-click `Tunelito-Setup-1.0.0.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
+**2. Run the installer.** Double-click `Tunelito-Setup-1.0.1.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
 
 **3. Open Tunelito.** Click the **Tunelito** shortcut. On first run the **setup wizard** opens and does the heavy lifting, with no terminal:
 
@@ -342,7 +342,7 @@ Requirements: Windows 11 x64, Python 3.11+ (tested with 3.13), Pillow, PyInstall
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # builds dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.0.exe
+python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.1.exe
 ```
 
 The build downloads the official **sing-box 1.14.11** release (with SHA-256 verification) and **rcedit**, renames sing-box to `tunelito-tunnel.exe` and applies Tunelito's icon/metadata. `Tunelito.exe` is built with PyInstaller (`--onedir --windowed`), with the version file `build/version_info.txt` and the icon `assets/icon.ico`.
