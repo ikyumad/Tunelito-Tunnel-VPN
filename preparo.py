@@ -18,7 +18,16 @@ WSL_DISTRO = os.environ.get("TUNELITO_WSL_DISTRO", "Ubuntu")
 WSL_USER = os.environ.get("TUNELITO_WSL_USER", "")
 PROXY_SERVICE = "proton-socks"
 KEEPALIVE_MARK = "tunelito-keepalive"
-PROTON_ENV = "PROTON_LOADER_OVERRIDES=keyring=json"
+# keyring=json: guarda a sessao em arquivos JSON (~/.config/Proton) em vez do
+# gnome-keyring; PYTHON_KEYRING_BACKEND=null: qualquer outro caminho que use a
+# biblioteca keyring nao abre os dialogos "Choose password for new keyring" /
+# "Unlock Keyring" (que travavam o login e a conexao no WSL).
+PROTON_ENV = "PROTON_LOADER_OVERRIDES=keyring=json PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring"
+# Paises preferidos para o servidor (servicos como o DeepSeek gratuito so
+# funcionam nos EUA/Canada/Reino Unido/Australia). No plano Free o CLI nao
+# aceita --country: ele escolhe o servidor free mais rapido; se o escolhido
+# nao for de um pais preferido, tentamos reconectar algumas vezes.
+PREFERRED_COUNTRIES = ("United States", "Canada", "United Kingdom", "Australia")
 WSL_DIR = motor.RES_DIR / "wsl"
 DEFAULT_LINUX_USER = "tunelito"
 
@@ -409,6 +418,34 @@ def _proton_iface_up() -> bool:
     return rc == 0 and bool(out.strip())
 
 
+def _fix_tunnel_mtu() -> None:
+    """Ajusta o MTU do tunel do Proton para caber no caminho do WSL (eth0).
+
+    Quando o WSL sobe com o app Proton VPN do Windows conectado, o eth0 herda o
+    MTU do ProTUN (1420). O WireGuard do Proton cria o proton0 tambem com 1420
+    e cada pacote encapsulado fica com 1420 + 60 = 1480 bytes, acima do limite
+    do caminho: os pacotes grandes (handshake TLS, paginas) somem e o proxy
+    SOCKS "nao responde" (timeout / SSL UNEXPECTED_EOF). Limitar o proton0 a
+    1340 deixa o pacote externo em 1400, que passa tanto pelo eth0 de 1420
+    quanto pelo de 1500.
+    """
+    wsl_run(
+        "IFACE=$(ip -o link show up | awk -F': ' '{print $2}' | grep -E '^(proton|tun|wg)' "
+        "| grep -v -E 'killswitch|ipv6leak|ksintrf' | head -1); "
+        "[ -n \"$IFACE\" ] || exit 0; "
+        "ETH=$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500); "
+        "MTU=$((ETH - 80)); [ \"$MTU\" -gt 1340 ] && MTU=1340; [ \"$MTU\" -lt 1280 ] && MTU=1280; "
+        "ip link set dev \"$IFACE\" mtu \"$MTU\" 2>/dev/null || true",
+        timeout=20,
+        root=True,
+    )
+
+
+def _server_preferred(server_line: str) -> bool:
+    line = server_line or ""
+    return any(country in line for country in PREFERRED_COUNTRIES)
+
+
 def _account_ok(out: str) -> bool:
     return "Account:" in out and "None" not in out.split("Account:", 1)[1][:20]
 
@@ -426,7 +463,7 @@ def _check_logged_in() -> None:
         if out and rc != 0:
             raise _login_error(out)
         time.sleep(2.0)
-    rc, out = wsl_run("timeout 15 protonvpn info", timeout=25)
+    rc, out = wsl_run(f"timeout 15 {_proton('info')}", timeout=25)
     if _account_ok(out):
         try:
             script = stage_script("migrar_sessao.py")
@@ -488,6 +525,42 @@ def _connect_proton(progress) -> dict:
             "O Proton VPN disse que conectou, mas a interface do túnel (proton0) não apareceu no WSL. "
             "Clique em Tentar de novo.",
         )
+    _fix_tunnel_mtu()
+    # Preferencia por servidores nos EUA/Canada/Reino Unido/Australia: no plano
+    # Free o CLI nao aceita --country, entao se o servidor escolhido ficar fora
+    # desses paises tentamos reconectar (sem nunca deixar o tunel desligado).
+    for _ in range(2):
+        if _server_preferred(info.get("server_line", "")):
+            break
+        wsl_run(_proton("disconnect"), timeout=30)
+        time.sleep(1.5)
+        rc2, out2 = wsl_run(_proton("connect"), timeout=150)
+        if rc2 == 0 and "Connected to" in out2:
+            info2 = _parse_connect(out2)
+            if info2.get("server_line"):
+                info = info2
+            deadline = time.time() + 25
+            while time.time() < deadline and not _proton_iface_up():
+                time.sleep(1.0)
+            _fix_tunnel_mtu()
+        else:
+            # A tentativa extra falhou: restaura a conexao com o servidor free.
+            rc3, out3 = wsl_run(_proton("connect"), timeout=150)
+            if rc3 == 0 and "Connected to" in out3:
+                info3 = _parse_connect(out3)
+                if info3.get("server_line"):
+                    info = info3
+                deadline = time.time() + 25
+                while time.time() < deadline and not _proton_iface_up():
+                    time.sleep(1.0)
+                _fix_tunnel_mtu()
+            else:
+                raise PrepError(
+                    "connect",
+                    "Não foi possível reconectar o Proton VPN no WSL depois de trocar de servidor. "
+                    f"Clique em Tentar de novo. Detalhe: {out3[:200] or 'sem resposta'}",
+                )
+            break
     return info
 
 
@@ -497,6 +570,7 @@ def ensure_proton_linux(progress) -> dict:
     rc, out = wsl_run(_proton("status"), timeout=30)
     st = _parse_status(out)
     if st["connected"] and _proton_iface_up():
+        _fix_tunnel_mtu()
         if not st["ip"]:
             ok, ip = motor.test_socks_proxy(motor.WSL_SOCKS_HOST, motor.WSL_SOCKS_PORT, timeout=8)
             st["ip"] = ip if ok else ""

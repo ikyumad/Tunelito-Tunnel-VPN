@@ -52,6 +52,9 @@ def main():
     email = sys.argv[1]
     env = dict(os.environ)
     env["PROTON_LOADER_OVERRIDES"] = "keyring=json"
+    # Sem isso o gnome-keyring abre os dialogos "Choose password for new
+    # keyring"/"Unlock Keyring" durante o login e a conexao no WSL.
+    env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     master, slave = pty.openpty()
 
     def _preexec():

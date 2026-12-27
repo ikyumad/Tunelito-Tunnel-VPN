@@ -339,6 +339,7 @@ class Wizard:
     def _connect_worker(self) -> None:
         try:
             self._progress(self.tr("wiz_connecting"))
+            preparo.ensure_windows_proton_off(self._progress)
             preparo._connect_proton(self._progress)
             host = motor.WSL_SOCKS_HOST
             port = motor.WSL_SOCKS_PORT

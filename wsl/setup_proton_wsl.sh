@@ -110,6 +110,15 @@ if [ -z "$IFACE" ]; then
   echo "Tunel do Proton VPN nao esta ativo (interface proton*/tun*/wg* ausente)." >&2
   exit 1
 fi
+# MTU do tunel: o eth0 do WSL pode estar com 1420 (quando o WSL sobe com o app
+# Proton VPN do Windows conectado). O WireGuard do Proton cria o proton0 com
+# 1420 e os pacotes encapsulados (1480) passam do limite do caminho; limitar a
+# 1340 deixa o pacote externo em 1400 e o tunel volta a passar TLS/paginas.
+ETH_MTU="$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500)"
+MTU=$((ETH_MTU - 80))
+[ "$MTU" -gt 1340 ] && MTU=1340
+[ "$MTU" -lt 1280 ] && MTU=1280
+ip link set dev "$IFACE" mtu "$MTU" 2>/dev/null || true
 cat > /opt/proton-socks/sing-box.json <<JSON
 {
   "log": {"level": "info", "output": "/var/log/proton-socks.log", "timestamp": true},
@@ -139,5 +148,32 @@ WantedBy=multi-user.target
 EOF
 $SUDO systemctl daemon-reload
 $SUDO systemctl enable proton-socks.service
+
+# 7) MTU do tunel sempre que o proton0 sobe (NetworkManager dispatcher) e
+# variaveis do keyring no perfil do usuario do WSL.
+echo "[6b/6] Ajustando o MTU do tunel e o keyring do CLI..."
+$SUDO tee /etc/NetworkManager/dispatcher.d/50-proton-mtu >/dev/null <<'EOF'
+#!/usr/bin/env bash
+# Ajusta o MTU do tunel do Proton para caber no caminho do WSL (eth0).
+IFACE="$1"
+ACTION="$2"
+case "$IFACE" in proton*|tun*|wg*) ;; *) exit 0 ;; esac
+case "$ACTION" in up|vpn-up) ;; *) exit 0 ;; esac
+ETH_MTU="$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500)"
+MTU=$((ETH_MTU - 80))
+[ "$MTU" -gt 1340 ] && MTU=1340
+[ "$MTU" -lt 1280 ] && MTU=1280
+ip link set dev "$IFACE" mtu "$MTU" 2>/dev/null || true
+exit 0
+EOF
+$SUDO chmod 755 /etc/NetworkManager/dispatcher.d/50-proton-mtu
+
+WSL_USER_HOME="$(getent passwd tunelito | cut -d: -f6 || true)"
+if [ -n "$WSL_USER_HOME" ] && [ -d "$WSL_USER_HOME" ]; then
+  if ! grep -q 'PROTON_LOADER_OVERRIDES' "$WSL_USER_HOME/.profile" 2>/dev/null; then
+    printf '\nexport PROTON_LOADER_OVERRIDES=keyring=json\nexport PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring\n' >> "$WSL_USER_HOME/.profile"
+  fi
+  $SUDO chown tunelito:tunelito "$WSL_USER_HOME/.profile" 2>/dev/null || true
+fi
 
 echo "SETUP_OK"
