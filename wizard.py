@@ -7,10 +7,11 @@ import sys
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import webbrowser
 from pathlib import Path
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 import i18n
 import motor
@@ -42,6 +43,186 @@ LOG_ERR = "#FF9B8A"
 APP_TITLE = "Tunelito — Assistente"
 
 
+def _rounded_image(w: int, h: int, radius: int, fill: str, outline: str | None = None, outline_w: int = 1) -> ImageTk.PhotoImage:
+    """Retangulo arredondado suave (superamostragem 4x + LANCZOS), como no app."""
+    scale = 4
+    W, H = max(1, w * scale), max(1, h * scale)
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if outline:
+        d.rounded_rectangle([0, 0, W - 1, H - 1], radius=radius * scale, fill=fill, outline=outline, width=outline_w * scale)
+    else:
+        d.rounded_rectangle([0, 0, W - 1, H - 1], radius=radius * scale, fill=fill)
+    im = im.resize((w, h), Image.LANCZOS)
+    return ImageTk.PhotoImage(im)
+
+
+class RoundButton(tk.Canvas):
+    """Botao arredondado no estilo do app (hover, clique e estado desabilitado)."""
+
+    def __init__(self, parent: tk.Misc, text: str, command, primary: bool = False, height: int = 38, radius: int = 12, padx: int = 18) -> None:
+        self._bg = str(parent.cget("bg"))
+        super().__init__(parent, bg=self._bg, highlightthickness=0, bd=0, width=10, height=height)
+        self._command = command
+        self._primary = primary
+        self._height = height
+        self._radius = radius
+        self._padx = padx
+        self._font = ("Segoe UI", 10, "bold" if primary else "normal")
+        self._text = text
+        self._state = "normal"
+        self._hover = False
+        self._pressed = False
+        self._img: ImageTk.PhotoImage | None = None
+        self._img_id: int | None = None
+        self._txt_id: int | None = None
+        self._render()
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        try:
+            self.configure(cursor="hand2")
+        except Exception:
+            pass
+
+    def _colors(self) -> tuple[str, str]:
+        if self._primary:
+            if self._state == "disabled":
+                return "#D9D2C7", "#FFFFFF"
+            if self._pressed:
+                return "#D9860A", "#FFFFFF"
+            if self._hover:
+                return ACCENT_HOVER, "#FFFFFF"
+            return ACCENT, "#FFFFFF"
+        if self._state == "disabled":
+            return BTN_BG, TEXT_MUTED
+        if self._pressed:
+            return "#EADFCF", TEXT
+        if self._hover:
+            return BTN_HOVER, TEXT
+        return BTN_BG, TEXT
+
+    def _render(self) -> None:
+        try:
+            f = tkfont.Font(font=self._font)
+            tw = f.measure(self._text)
+        except Exception:
+            tw = len(self._text) * 8
+        w = max(40, tw + self._padx * 2)
+        h = self._height
+        fill, fg = self._colors()
+        self._img = _rounded_image(w, h, self._radius, fill, None if self._primary else BTN_BORDER, 1)
+        super().configure(width=w, height=h)
+        if self._img_id is None:
+            self._img_id = self.create_image(0, 0, anchor="nw", image=self._img)
+            self._txt_id = self.create_text(w // 2, h // 2, text=self._text, fill=fg, font=self._font)
+        else:
+            self.itemconfigure(self._img_id, image=self._img)
+            self.itemconfigure(self._txt_id, text=self._text, fill=fg)
+            self.coords(self._txt_id, w // 2, h // 2)
+
+    def configure(self, cnf=None, **kw):
+        if isinstance(cnf, dict):
+            kw = {**cnf, **kw}
+            cnf = None
+        if cnf is None and kw:
+            changed = False
+            if "text" in kw:
+                self._text = str(kw.pop("text"))
+                changed = True
+            if "state" in kw:
+                self._state = str(kw.pop("state"))
+                changed = True
+            if "command" in kw:
+                self._command = kw.pop("command")
+            if changed:
+                self._render()
+            if kw:
+                super().configure(**kw)
+            return None
+        return super().configure(cnf, **kw)
+
+    config = configure
+
+    def _on_enter(self, _e) -> None:
+        if self._state == "normal":
+            self._hover = True
+            self._render()
+
+    def _on_leave(self, _e) -> None:
+        if self._hover or self._pressed:
+            self._hover = False
+            self._pressed = False
+            self._render()
+
+    def _on_press(self, _e) -> None:
+        if self._state == "normal":
+            self._pressed = True
+            self._render()
+
+    def _on_release(self, e) -> None:
+        was = self._pressed
+        self._pressed = False
+        self._render()
+        if was and self._state == "normal" and self._command is not None:
+            try:
+                inside = 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height()
+            except Exception:
+                inside = True
+            if inside:
+                self._command()
+
+
+class Spinner(tk.Canvas):
+    """Indicador giratorio (arco) para o passo em andamento nas verificacoes."""
+
+    def __init__(self, parent: tk.Misc, size: int = 16, color: str = ACCENT, width: int = 2, frames: int = 12) -> None:
+        bg = str(parent.cget("bg"))
+        super().__init__(parent, bg=bg, highlightthickness=0, bd=0, width=size, height=size)
+        self._size = size
+        self._frames: list[ImageTk.PhotoImage] = []
+        self._idx = 0
+        self._job = None
+        self._running = False
+        scale = 4
+        S = size * scale
+        w = width * scale
+        box = [w // 2, w // 2, S - w // 2 - 1, S - w // 2 - 1]
+        for i in range(frames):
+            im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            start = -90 + i * (360 / frames)
+            d.arc(box, start=start, end=start + 270, fill=color, width=w)
+            self._frames.append(ImageTk.PhotoImage(im.resize((size, size), Image.LANCZOS)))
+        self._img_id = self.create_image(0, 0, anchor="nw", image=self._frames[0])
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._tick()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except Exception:
+                pass
+            self._job = None
+
+    def _tick(self) -> None:
+        if not self._running:
+            return
+        self._idx = (self._idx + 1) % len(self._frames)
+        try:
+            self.itemconfigure(self._img_id, image=self._frames[self._idx])
+            self._job = self.after(80, self._tick)
+        except Exception:
+            self._running = False
+
+
 class Wizard:
     def __init__(self, parent: tk.Misc | None = None) -> None:
         self.standalone = parent is None
@@ -54,6 +235,7 @@ class Wizard:
         self.busy = False
         self.checks: dict[str, bool | None] = {}
         self._check_rows: dict[str, tuple[tk.Label, tk.Label]] = {}
+        self._check_spins: dict[str, Spinner] = {}
         self._session: preparo.SigninSession | None = None
         self._signin_email = ""
         self._signin_password = ""
@@ -163,6 +345,7 @@ class Wizard:
             status = tk.Label(row, text=self.tr("wiz_status_checking"), bg=CARD, fg=TEXT_MUTED, font=("Segoe UI", 9), anchor="e")
             status.pack(side="right")
             self._check_rows[key] = (dot, status)
+            self._check_spins[key] = Spinner(row, size=16, color=ACCENT, width=2)
 
         self.progress_label = tk.Label(page, text="", bg=CARD, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=640)
         self.progress_label.pack(fill="x", padx=28, pady=(12, 4))
@@ -227,19 +410,8 @@ class Wizard:
         row.pack(side="bottom", fill="x", padx=28, pady=22)
         self._btn(row, self.tr("wiz_btn_finish"), self._finish, primary=True).pack(side="right")
 
-    def _btn(self, parent: tk.Misc, text: str, cmd, primary: bool = False) -> tk.Button:
-        if primary:
-            bg, hover, fg = ACCENT, ACCENT_HOVER, "#FFFFFF"
-        else:
-            bg, hover, fg = BTN_BG, BTN_HOVER, TEXT
-        b = tk.Button(
-            parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=hover, activeforeground=fg,
-            relief="flat", bd=0, padx=16, pady=8, font=("Segoe UI", 10, "bold" if primary else "normal"),
-            cursor="hand2", highlightthickness=0,
-        )
-        b.bind("<Enter>", lambda e: b.configure(bg=hover) if str(b["state"]) != "disabled" else None)
-        b.bind("<Leave>", lambda e: b.configure(bg=bg) if str(b["state"]) != "disabled" else None)
-        return b
+    def _btn(self, parent: tk.Misc, text: str, cmd, primary: bool = False) -> RoundButton:
+        return RoundButton(parent, text, cmd, primary=primary)
 
     def _show_page(self, name: str) -> None:
         for key, page in self.pages.items():
@@ -285,6 +457,16 @@ class Wizard:
             self.signin_btn.configure(state="disabled" if busy else "normal")
         except Exception:
             pass
+        if not busy:
+            for key, spin in self._check_spins.items():
+                try:
+                    spin.stop()
+                    spin.pack_forget()
+                    row = self._check_rows.get(key)
+                    if row is not None:
+                        row[1].pack(side="right")
+                except Exception:
+                    pass
 
     def _progress(self, text: str) -> None:
         self._post("progress", text)
@@ -483,15 +665,37 @@ class Wizard:
         elif kind in ("checks", "checks_update"):
             self.checks = payload or {}
             all_ok = True
+            in_progress = None
+            if kind == "checks_update" and self.busy:
+                for key in ("wsl", "ubuntu", "systemd", "cli", "login"):
+                    if not self.checks.get(key):
+                        in_progress = key
+                        break
             for key, (dot, status) in self._check_rows.items():
                 ok = bool(self.checks.get(key))
+                spin = self._check_spins.get(key)
                 if ok:
                     dot.configure(text="✓", fg=GREEN_TEXT)
                     status.configure(text=self.tr("wiz_status_ok"), fg=GREEN_TEXT)
+                    if spin is not None:
+                        spin.stop()
+                        spin.pack_forget()
+                    status.pack(side="right")
+                elif key == in_progress:
+                    all_ok = False
+                    dot.configure(text="•", fg=ACCENT)
+                    status.pack_forget()
+                    if spin is not None:
+                        spin.pack(side="right")
+                        spin.start()
                 else:
                     all_ok = False
                     dot.configure(text="•", fg=ACCENT)
                     status.configure(text=self.tr("wiz_status_missing"), fg=ACCENT_HOVER)
+                    if spin is not None:
+                        spin.stop()
+                        spin.pack_forget()
+                    status.pack(side="right")
             if kind == "checks":
                 self._set_busy(False)
                 if all_ok:
