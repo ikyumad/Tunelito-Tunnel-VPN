@@ -596,7 +596,7 @@ def load_prefs() -> dict:
     ensure_dirs()
     if PREFS_FILE.exists():
         try:
-            return json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+            return json.loads(PREFS_FILE.read_text(encoding="utf-8-sig"))
         except Exception:
             pass
     return {"selecionados": [], "apps_extras": [], "auto_desligar_min": 0}
@@ -701,7 +701,7 @@ def write_json(path: Path, data) -> None:
 
 def read_json(path: Path, default=None):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception:
         return default
 

@@ -5,6 +5,7 @@
 # Codigo de saida 42 = systemd acabou de ser ativado; rode "wsl --shutdown" e
 # execute o script de novo.
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
 
 if [ "$(id -u)" -ne 0 ]; then
   SUDO="sudo"
@@ -30,7 +31,7 @@ echo "[1/6] systemd OK."
 # 2) pacotes basicos
 echo "[2/6] Instalando dependencias (curl, wget, network-manager, gnome-keyring...)..."
 $SUDO apt-get update -y
-$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y \
+$SUDO apt-get install -y \
   curl wget ca-certificates gnome-keyring network-manager dbus-x11 iproute2 tar
 
 # 3) NetworkManager (dependencia obrigatoria do CLI do Proton)
@@ -74,9 +75,9 @@ if ! command -v protonvpn >/dev/null 2>&1; then
   $SUDO dpkg -i ./protonvpn-stable-release_1.0.10_all.deb
   $SUDO apt-get update -y
   if apt-cache show proton-vpn-cli >/dev/null 2>&1; then
-    $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y proton-vpn-cli
+    $SUDO apt-get install -y proton-vpn-cli
   else
-    $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y proton-vpn-gnome-desktop
+    $SUDO apt-get install -y proton-vpn-gnome-desktop
   fi
 fi
 if command -v protonvpn >/dev/null 2>&1; then

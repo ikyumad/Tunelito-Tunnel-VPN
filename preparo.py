@@ -197,7 +197,7 @@ def run_setup(progress) -> None:
         if rc == 42:
             progress("Ativando o systemd no Ubuntu e reiniciando o WSL...")
             try:
-                subprocess.run(["wsl", "--shutdown"], capture_output=True, timeout=60, creationflags=motor.CREATE_NO_WINDOW)
+                subprocess.run(["wsl", "--terminate", WSL_DISTRO], capture_output=True, timeout=60, creationflags=motor.CREATE_NO_WINDOW)
             except Exception:
                 pass
             time.sleep(3.0)
@@ -464,7 +464,7 @@ def _connect_proton(progress) -> dict:
         elif attempt == 2:
             progress("Conexão falhou; reiniciando o WSL para limpar o estado...")
             try:
-                subprocess.run(["wsl", "--shutdown"], capture_output=True, timeout=30, creationflags=motor.CREATE_NO_WINDOW)
+                subprocess.run(["wsl", "--terminate", WSL_DISTRO], capture_output=True, timeout=30, creationflags=motor.CREATE_NO_WINDOW)
             except Exception:
                 pass
             time.sleep(3.0)

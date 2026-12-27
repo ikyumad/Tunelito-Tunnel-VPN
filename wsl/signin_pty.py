@@ -11,6 +11,7 @@ Eventos enviados ao assistente:
 Respostas do assistente (uma linha JSON por vez):
   {"value": "..."}
 """
+import fcntl
 import json
 import os
 import pty
@@ -18,6 +19,7 @@ import re
 import select
 import subprocess
 import sys
+import termios
 import time
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
@@ -51,6 +53,14 @@ def main():
     env = dict(os.environ)
     env["PROTON_LOADER_OVERRIDES"] = "keyring=json"
     master, slave = pty.openpty()
+
+    def _preexec():
+        os.setsid()
+        try:
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        except Exception:
+            pass
+
     proc = subprocess.Popen(
         ["protonvpn", "signin", email, "--totp"],
         stdin=slave,
@@ -58,6 +68,7 @@ def main():
         stderr=slave,
         env=env,
         close_fds=True,
+        preexec_fn=_preexec,
     )
     os.close(slave)
     buf = ""

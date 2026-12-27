@@ -73,7 +73,7 @@ class Wizard:
         self.win.configure(bg=BG)
         self.win.resizable(False, False)
         self._set_icon()
-        self._center(760, 640)
+        self._center(780, 760)
         self.win.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build()
         self._show_page("welcome")
@@ -130,7 +130,7 @@ class Wizard:
         self._build_reboot(self.pages["reboot"])
         self._build_done(self.pages["done"])
 
-        self.log_text = tk.Text(self.win, height=5, bg=LOG_BG, fg=LOG_TEXT, bd=0, highlightthickness=0, font=("Consolas", 9), wrap="word", state="disabled", padx=10, pady=8)
+        self.log_text = tk.Text(self.win, height=4, bg=LOG_BG, fg=LOG_TEXT, bd=0, highlightthickness=0, font=("Consolas", 9), wrap="word", state="disabled", padx=10, pady=8)
         self.log_text.pack(fill="x", padx=28, pady=(0, 10))
         self.log_text.tag_configure("ok", foreground=LOG_OK)
         self.log_text.tag_configure("warn", foreground=LOG_WARN)
@@ -301,19 +301,23 @@ class Wizard:
 
     def _auto_worker(self) -> None:
         try:
+            self._post("checks_update", self._run_checks())
             if not preparo.wsl_installed():
                 ok, out = preparo.install_wsl(self._progress)
                 if not ok:
                     self._post("reboot", out)
                     return
+                self._post("checks_update", self._run_checks())
             if not preparo.distro_exists():
                 ok, out = preparo.install_ubuntu(self._progress)
                 if not ok:
                     self._post("error", out or "ubuntu")
                     return
+                self._post("checks_update", self._run_checks())
             preparo.ensure_linux_user(self._progress)
             if not preparo.systemd_active() or not preparo.cli_installed():
                 preparo.run_setup(self._progress)
+            self._post("checks_update", self._run_checks())
             if not preparo.logged_in():
                 self._post("need_signin", None)
                 return
@@ -322,6 +326,14 @@ class Wizard:
             self._post("error", e.message)
         except Exception as e:
             self._post("error", str(e))
+
+    def _run_checks(self) -> dict:
+        wsl_ok = preparo.wsl_installed()
+        ubuntu_ok = wsl_ok and preparo.distro_exists()
+        systemd_ok = ubuntu_ok and preparo.systemd_active()
+        cli_ok = ubuntu_ok and preparo.cli_installed()
+        login_ok = cli_ok and preparo.logged_in()
+        return {"wsl": wsl_ok, "ubuntu": ubuntu_ok, "systemd": systemd_ok, "cli": cli_ok, "login": login_ok}
 
     def _connect_worker(self) -> None:
         try:
@@ -351,14 +363,7 @@ class Wizard:
 
     def _check_worker(self) -> None:
         try:
-            wsl_ok = preparo.wsl_installed()
-            ubuntu_ok = wsl_ok and preparo.distro_exists()
-            systemd_ok = ubuntu_ok and preparo.systemd_active()
-            cli_ok = ubuntu_ok and preparo.cli_installed()
-            login_ok = cli_ok and preparo.logged_in()
-            self._post("checks", {
-                "wsl": wsl_ok, "ubuntu": ubuntu_ok, "systemd": systemd_ok, "cli": cli_ok, "login": login_ok,
-            })
+            self._post("checks", self._run_checks())
         except Exception as e:
             self._post("error", str(e))
 
@@ -473,7 +478,7 @@ class Wizard:
             text = self.i18n.t("wiz_progress_prefix", text=str(payload))
             self.progress_label.configure(text=text)
             self._log(str(payload))
-        elif kind == "checks":
+        elif kind in ("checks", "checks_update"):
             self.checks = payload or {}
             all_ok = True
             for key, (dot, status) in self._check_rows.items():
@@ -485,11 +490,12 @@ class Wizard:
                     all_ok = False
                     dot.configure(text="•", fg=ACCENT)
                     status.configure(text=self.tr("wiz_status_missing"), fg=ACCENT_HOVER)
-            self._set_busy(False)
-            if all_ok:
-                self._show_page("done")
-            else:
-                self.progress_label.configure(text=self.tr("wiz_action_hint"))
+            if kind == "checks":
+                self._set_busy(False)
+                if all_ok:
+                    self._show_page("done")
+                else:
+                    self.progress_label.configure(text=self.tr("wiz_action_hint"))
         elif kind == "need_signin":
             self._set_busy(False)
             self.progress_label.configure(text=self.tr("wiz_signin_hint"))
@@ -558,3 +564,7 @@ def run_standalone() -> bool:
 def run_modal(parent: tk.Misc) -> bool:
     w = Wizard(parent)
     return w.run()
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run_standalone() else 1)
