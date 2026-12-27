@@ -107,7 +107,7 @@ O Tunelito aparece como **Tunelito** no Gerenciador de Tarefas (não como "Pytho
 - **Tema claro/escuro** e **20 idiomas** (Português (Brasil), English, 简体中文, हिन्दी, Español,
   Français, العربية, বাংলা, Русский, اردو, Bahasa Indonesia, Deutsch, 日本語, Kiswahili, Türkçe,
   Tiếng Việt, 한국어, Italiano, فارسی, ไทย). As traduções ficam em `locales/<código>.json`.
-  O assistente de primeiro uso está em pt-BR e inglês (nos demais idiomas usa pt-BR como fallback).
+  O assistente de primeiro uso também está traduzido nos 20 idiomas.
 - **Limitação de RTL**: árabe, persa e urdu aparecem traduzidos, mas o layout continua LTR.
 
 ### Modo WireGuard .conf (Plus)
@@ -184,7 +184,20 @@ build/version_info.txt  metadados de versão do Tunelito.exe
   assistente); o plano Free do Proton VPN funciona, mas a velocidade depende dos servidores Free.
 - O app Proton VPN do Windows precisa ficar desconectado durante o uso.
 - O layout não é invertido para idiomas RTL (árabe, persa, urdu).
-- O assistente de primeiro uso está traduzido para pt-BR e inglês; nos demais idiomas usa pt-BR.
+
+### Avisos legais
+
+- O **Tunelito** é um projeto independente e **não é afiliado, patrocinado ou endossado pela
+  Proton AG**. "Proton", "Proton VPN" e os logotipos da Proton são marcas registradas da Proton AG.
+- O Tunelito **não fornece nem compartilha contas do Proton VPN**: ele usa a **conta do próprio
+  usuário** (o plano **Free** funciona no modo WSL2) e o CLI oficial do Proton VPN para Linux,
+  instalado a partir do repositório oficial da Proton dentro do WSL2.
+- O Tunelito não burla limites, anúncios, assinaturas nem termos de uso do Proton VPN; ele apenas
+  encaminha o tráfego dos aplicativos escolhidos pelo túnel do Proton VPN ao qual o usuário já tem
+  acesso.
+- O **sing-box** empacotado é distribuído sob **GPL-3.0**; veja [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- O uso do Tunelito é de responsabilidade do usuário e deve respeitar os termos de serviço do
+  Proton VPN e a legislação aplicável.
 
 ### Licença
 
@@ -290,6 +303,19 @@ The build downloads the official **sing-box 1.14.11** release (SHA-256 verified)
 renames sing-box to `tunelito-tunnel.exe` and applies Tunelito's icon/metadata. `Tunelito.exe` is
 built with PyInstaller (`--onedir --windowed`) using `build/version_info.txt` and
 `assets/icon.ico`.
+
+### Legal notices
+
+- **Tunelito** is an independent project and is **not affiliated with, sponsored or endorsed by
+  Proton AG**. "Proton", "Proton VPN" and Proton logos are trademarks of Proton AG.
+- Tunelito **does not provide or share Proton VPN accounts**: it uses the **user's own Proton
+  account** (the **Free** plan works in WSL2 mode) and the official Proton VPN Linux CLI, installed
+  from Proton's official repository inside WSL2.
+- Tunelito does not bypass Proton VPN limits, ads, subscriptions or terms of service; it only
+  routes the selected applications through the Proton VPN tunnel the user already has access to.
+- The bundled **sing-box** is distributed under **GPL-3.0**; see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- Use of Tunelito is the user's responsibility and must respect Proton VPN's terms of service and
+  applicable law.
 
 ### License
 

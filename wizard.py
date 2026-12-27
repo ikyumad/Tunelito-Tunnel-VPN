@@ -183,7 +183,7 @@ class Wizard:
         row.pack(side="bottom", fill="x", padx=28, pady=18)
         self.action_btn = self._btn(row, self.tr("wiz_action_all"), self._start_auto, primary=True)
         self.action_btn.pack(side="right")
-        self._btn(row, self.tr("wiz_btn_retry"), self._recheck).pack(side="right", padx=(0, 10))
+        self._btn(row, self.tr("wiz_btn_check_again"), self._recheck).pack(side="right", padx=(0, 10))
         self._btn(row, self.tr("wiz_btn_cancel"), self._on_close).pack(side="left")
 
     def _build_signin(self, frame: tk.Frame) -> None:
@@ -295,6 +295,7 @@ class Wizard:
         self._show_page("setup")
         self.signin_frame.pack_forget()
         self.verify_frame.pack_forget()
+        self.action_btn.configure(text=self.tr("wiz_action_all"))
         self._set_busy(True)
         self.progress_label.configure(text=self.tr("wiz_status_working"))
         threading.Thread(target=self._auto_worker, daemon=True).start()
@@ -498,6 +499,7 @@ class Wizard:
                     self.progress_label.configure(text=self.tr("wiz_action_hint"))
         elif kind == "need_signin":
             self._set_busy(False)
+            self.action_btn.configure(text=self.tr("wiz_action_all"))
             self.progress_label.configure(text=self.tr("wiz_signin_hint"))
             self.signin_frame.pack(fill="x", padx=28, pady=(8, 4), before=self.action_btn.master)
             self.email_entry.focus_set()
@@ -539,6 +541,7 @@ class Wizard:
             self._show_page("reboot")
         elif kind == "error":
             self._set_busy(False)
+            self.action_btn.configure(text=self.tr("wiz_btn_retry"))
             text = self.tr("wiz_error_body", detail=str(payload or "")[:400])
             self.progress_label.configure(text=text)
             self._log(text, "err")

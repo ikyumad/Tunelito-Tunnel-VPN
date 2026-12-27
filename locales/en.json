@@ -174,7 +174,7 @@
   "wiz_btn_start": "Get started",
   "wiz_btn_cancel": "Cancel",
   "wiz_btn_finish": "Finish",
-  "wiz_btn_retry": "Check again",
+  "wiz_btn_retry": "Try again",
   "wiz_check_title": "Environment check",
   "wiz_check_wsl": "WSL2 installed",
   "wiz_check_ubuntu": "Ubuntu (WSL) installed",
@@ -210,5 +210,6 @@
   "wiz_signin_bad": "Wrong email or password. Check and try again.",
   "wiz_signin_2fa_bad": "Invalid code. Try again.",
   "wiz_signin_ok": "Signed in successfully.",
-  "wiz_connecting": "Connecting Proton VPN..."
+  "wiz_connecting": "Connecting Proton VPN...",
+  "wiz_btn_check_again": "Check again"
 }
