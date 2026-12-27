@@ -1,0 +1,560 @@
+"""Assistente de primeiro uso do Tunelito: WSL2, Ubuntu, CLI do Proton VPN, login e conexão."""
+from __future__ import annotations
+
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+
+from PIL import Image, ImageTk
+
+import i18n
+import motor
+import preparo
+
+BG = "#F3EEE7"
+CARD = "#FFFBF4"
+BORDER = "#EFE6DA"
+TEXT = "#1F1A17"
+TEXT_SOFT = "#5B544C"
+TEXT_MUTED = "#8A8378"
+ACCENT = "#F5A316"
+ACCENT_HOVER = "#E5940C"
+GREEN = "#1FA85A"
+GREEN_HOVER = "#188C4A"
+GREEN_BG = "#E0F8E5"
+GREEN_TEXT = "#1E8E4E"
+RED = "#EE4442"
+RED_HOVER = "#D93A38"
+BTN_BG = "#FDFBF7"
+BTN_HOVER = "#F4EDE2"
+BTN_BORDER = "#DDD5C9"
+LOG_BG = "#1E2530"
+LOG_TEXT = "#DDE3EC"
+LOG_OK = "#B9F0C9"
+LOG_WARN = "#F2C879"
+LOG_ERR = "#FF9B8A"
+
+APP_TITLE = "Tunelito — Assistente"
+
+
+class Wizard:
+    def __init__(self, parent: tk.Misc | None = None) -> None:
+        self.standalone = parent is None
+        self.ok = False
+        self.prefs = motor.load_prefs()
+        lang = str(self.prefs.get("idioma", i18n.DEFAULT_LANG))
+        self.i18n = i18n.Translator(lang if lang in i18n.LANG_BY_CODE else i18n.DEFAULT_LANG)
+        self.q: queue.Queue = queue.Queue()
+        self.reply_q: queue.Queue = queue.Queue()
+        self.busy = False
+        self.checks: dict[str, bool | None] = {}
+        self._check_rows: dict[str, tuple[tk.Label, tk.Label]] = {}
+        self._session: preparo.SigninSession | None = None
+        self._signin_email = ""
+        self._signin_password = ""
+        self._closed = False
+        self._after_id = None
+
+        if self.standalone:
+            self.win: tk.Misc = tk.Tk()
+            self.win.title(APP_TITLE)
+        else:
+            self.win = tk.Toplevel(parent)
+            self.win.title(APP_TITLE)
+            try:
+                self.win.transient(parent)
+            except Exception:
+                pass
+        self.win.configure(bg=BG)
+        self.win.resizable(False, False)
+        self._set_icon()
+        self._center(760, 640)
+        self.win.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._build()
+        self._show_page("welcome")
+        self._after_id = self.win.after(100, self._poll)
+
+    # ---------- janela ----------
+    def tr(self, key: str, **kwargs) -> str:
+        return self.i18n.t(key, **kwargs)
+
+    def _set_icon(self) -> None:
+        ico = motor.RES_DIR / "assets" / "icon.ico"
+        try:
+            if ico.exists():
+                self.win.iconbitmap(default=str(ico))
+        except Exception:
+            pass
+
+    def _center(self, w: int, h: int) -> None:
+        try:
+            self.win.update_idletasks()
+            sw = self.win.winfo_screenwidth()
+            sh = self.win.winfo_screenheight()
+            x = max(0, (sw - w) // 2)
+            y = max(0, (sh - h) // 2 - 20)
+            self.win.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+
+    def _build(self) -> None:
+        self.win.configure(bg=BG)
+        header = tk.Frame(self.win, bg=BG)
+        header.pack(fill="x", padx=28, pady=(22, 10))
+        try:
+            icon_path = motor.RES_DIR / "assets" / "icon.png"
+            im = Image.open(icon_path).convert("RGBA")
+            im.thumbnail((56, 56), Image.LANCZOS)
+            self._icon_img = ImageTk.PhotoImage(im)
+            tk.Label(header, image=self._icon_img, bg=BG).pack(side="left", padx=(0, 14))
+        except Exception:
+            pass
+        titles = tk.Frame(header, bg=BG)
+        titles.pack(side="left", fill="x", expand=True)
+        tk.Label(titles, text=self.tr("wiz_title"), bg=BG, fg=TEXT, font=("Segoe UI", 16, "bold"), anchor="w").pack(fill="x")
+        tk.Label(titles, text=self.tr("wiz_subtitle"), bg=BG, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", wraplength=600, justify="left").pack(fill="x", pady=(2, 0))
+
+        self.card = tk.Frame(self.win, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        self.card.pack(fill="both", expand=True, padx=28, pady=(4, 12))
+
+        self.pages: dict[str, tk.Frame] = {}
+        for name in ("welcome", "setup", "reboot", "done"):
+            self.pages[name] = tk.Frame(self.card, bg=CARD)
+        self._build_welcome(self.pages["welcome"])
+        self._build_setup(self.pages["setup"])
+        self._build_reboot(self.pages["reboot"])
+        self._build_done(self.pages["done"])
+
+        self.log_text = tk.Text(self.win, height=5, bg=LOG_BG, fg=LOG_TEXT, bd=0, highlightthickness=0, font=("Consolas", 9), wrap="word", state="disabled", padx=10, pady=8)
+        self.log_text.pack(fill="x", padx=28, pady=(0, 10))
+        self.log_text.tag_configure("ok", foreground=LOG_OK)
+        self.log_text.tag_configure("warn", foreground=LOG_WARN)
+        self.log_text.tag_configure("err", foreground=LOG_ERR)
+
+    def _build_welcome(self, page: tk.Frame) -> None:
+        tk.Label(page, text=self.tr("wiz_welcome_title"), bg=CARD, fg=TEXT, font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=28, pady=(26, 8))
+        tk.Label(page, text=self.tr("wiz_welcome_body"), bg=CARD, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=640).pack(fill="x", padx=28)
+        row = tk.Frame(page, bg=CARD)
+        row.pack(side="bottom", fill="x", padx=28, pady=22)
+        self._btn(row, self.tr("wiz_btn_start"), self._start_auto, primary=True).pack(side="right")
+        self._btn(row, self.tr("wiz_btn_cancel"), self._on_close).pack(side="right", padx=(0, 10))
+
+    def _build_setup(self, page: tk.Frame) -> None:
+        tk.Label(page, text=self.tr("wiz_check_title"), bg=CARD, fg=TEXT, font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x", padx=28, pady=(20, 8))
+        checks = tk.Frame(page, bg=CARD)
+        checks.pack(fill="x", padx=28)
+        for key, label_key in (
+            ("wsl", "wiz_check_wsl"),
+            ("ubuntu", "wiz_check_ubuntu"),
+            ("systemd", "wiz_check_systemd"),
+            ("cli", "wiz_check_cli"),
+            ("login", "wiz_check_login"),
+        ):
+            row = tk.Frame(checks, bg=CARD)
+            row.pack(fill="x", pady=3)
+            dot = tk.Label(row, text="•", bg=CARD, fg=TEXT_MUTED, font=("Segoe UI", 12, "bold"), width=2)
+            dot.pack(side="left")
+            tk.Label(row, text=self.tr(label_key), bg=CARD, fg=TEXT, font=("Segoe UI", 10), anchor="w").pack(side="left")
+            status = tk.Label(row, text=self.tr("wiz_status_checking"), bg=CARD, fg=TEXT_MUTED, font=("Segoe UI", 9), anchor="e")
+            status.pack(side="right")
+            self._check_rows[key] = (dot, status)
+
+        self.progress_label = tk.Label(page, text="", bg=CARD, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=640)
+        self.progress_label.pack(fill="x", padx=28, pady=(12, 4))
+
+        self.signin_frame = tk.Frame(page, bg="#FAF1E2", highlightbackground="#EADFCB", highlightthickness=1)
+        self._build_signin(self.signin_frame)
+
+        self.verify_frame = tk.Frame(page, bg="#FAF1E2", highlightbackground="#EADFCB", highlightthickness=1)
+        self.verify_label = tk.Label(self.verify_frame, text="", bg="#FAF1E2", fg=TEXT_SOFT, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=600)
+        self.verify_label.pack(fill="x", padx=14, pady=(10, 6))
+        vrow = tk.Frame(self.verify_frame, bg="#FAF1E2")
+        vrow.pack(fill="x", padx=14, pady=(0, 10))
+        self._btn(vrow, self.tr("wiz_signin_open_browser"), self._open_verify_url).pack(side="left")
+        self._btn(vrow, self.tr("wiz_signin_verified"), self._confirm_verify, primary=True).pack(side="left", padx=(8, 0))
+        self._verify_url = ""
+
+        row = tk.Frame(page, bg=CARD)
+        row.pack(side="bottom", fill="x", padx=28, pady=18)
+        self.action_btn = self._btn(row, self.tr("wiz_action_all"), self._start_auto, primary=True)
+        self.action_btn.pack(side="right")
+        self._btn(row, self.tr("wiz_btn_retry"), self._recheck).pack(side="right", padx=(0, 10))
+        self._btn(row, self.tr("wiz_btn_cancel"), self._on_close).pack(side="left")
+
+    def _build_signin(self, frame: tk.Frame) -> None:
+        tk.Label(frame, text=self.tr("wiz_signin_title"), bg="#FAF1E2", fg=TEXT, font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x", padx=14, pady=(10, 2))
+        tk.Label(frame, text=self.tr("wiz_signin_body"), bg="#FAF1E2", fg=TEXT_SOFT, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=600).pack(fill="x", padx=14, pady=(0, 8))
+        form = tk.Frame(frame, bg="#FAF1E2")
+        form.pack(fill="x", padx=14, pady=(0, 10))
+        self.signin_form = form
+        tk.Label(form, text=self.tr("wiz_signin_email"), bg="#FAF1E2", fg=TEXT_SOFT, font=("Segoe UI", 9), anchor="w").grid(row=0, column=0, sticky="w", pady=2)
+        self.email_entry = tk.Entry(form, width=34, font=("Segoe UI", 10), bg="#FFFFFF", fg=TEXT, relief="solid", bd=1)
+        self.email_entry.grid(row=0, column=1, sticky="w", padx=(10, 0), pady=2)
+        tk.Label(form, text=self.tr("wiz_signin_password"), bg="#FAF1E2", fg=TEXT_SOFT, font=("Segoe UI", 9), anchor="w").grid(row=1, column=0, sticky="w", pady=2)
+        self.pass_entry = tk.Entry(form, width=34, show="•", font=("Segoe UI", 10), bg="#FFFFFF", fg=TEXT, relief="solid", bd=1)
+        self.pass_entry.grid(row=1, column=1, sticky="w", padx=(10, 0), pady=2)
+        self.totp_label = tk.Label(form, text=self.tr("wiz_signin_totp"), bg="#FAF1E2", fg=TEXT_SOFT, font=("Segoe UI", 9), anchor="w")
+        self.totp_entry = tk.Entry(form, width=20, font=("Segoe UI", 10), bg="#FFFFFF", fg=TEXT, relief="solid", bd=1)
+        self.signin_msg = tk.Label(frame, text="", bg="#FAF1E2", fg=RED, font=("Segoe UI", 9), anchor="w", justify="left", wraplength=600)
+        self.signin_msg.pack(fill="x", padx=14, pady=(0, 4))
+        srow = tk.Frame(frame, bg="#FAF1E2")
+        srow.pack(fill="x", padx=14, pady=(0, 10))
+        self.signin_row = srow
+        self.signin_btn = self._btn(srow, self.tr("wiz_signin_btn"), self._submit_signin, primary=True)
+        self.signin_btn.pack(side="left")
+        self.totp_btn = self._btn(srow, self.tr("wiz_signin_btn"), self._submit_totp, primary=True)
+        self.pass_entry.bind("<Return>", lambda e: self._submit_signin())
+        self.email_entry.bind("<Return>", lambda e: self.pass_entry.focus_set())
+        self.totp_entry.bind("<Return>", lambda e: self._submit_totp())
+
+    def _build_reboot(self, page: tk.Frame) -> None:
+        tk.Label(page, text=self.tr("wiz_reboot_title"), bg=CARD, fg=TEXT, font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=28, pady=(26, 8))
+        tk.Label(page, text=self.tr("wiz_reboot_body"), bg=CARD, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=640).pack(fill="x", padx=28)
+        row = tk.Frame(page, bg=CARD)
+        row.pack(side="bottom", fill="x", padx=28, pady=22)
+        self._btn(row, self.tr("wiz_reboot_btn"), self._reboot_now, primary=True).pack(side="right")
+        self._btn(row, self.tr("wiz_reboot_later"), self._on_close).pack(side="right", padx=(0, 10))
+
+    def _build_done(self, page: tk.Frame) -> None:
+        tk.Label(page, text=self.tr("wiz_done_title"), bg=CARD, fg=GREEN_TEXT, font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x", padx=28, pady=(26, 8))
+        tk.Label(page, text=self.tr("wiz_done_body"), bg=CARD, fg=TEXT_SOFT, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=640).pack(fill="x", padx=28)
+        row = tk.Frame(page, bg=CARD)
+        row.pack(side="bottom", fill="x", padx=28, pady=22)
+        self._btn(row, self.tr("wiz_btn_finish"), self._finish, primary=True).pack(side="right")
+
+    def _btn(self, parent: tk.Misc, text: str, cmd, primary: bool = False) -> tk.Button:
+        if primary:
+            bg, hover, fg = ACCENT, ACCENT_HOVER, "#FFFFFF"
+        else:
+            bg, hover, fg = BTN_BG, BTN_HOVER, TEXT
+        b = tk.Button(
+            parent, text=text, command=cmd, bg=bg, fg=fg, activebackground=hover, activeforeground=fg,
+            relief="flat", bd=0, padx=16, pady=8, font=("Segoe UI", 10, "bold" if primary else "normal"),
+            cursor="hand2", highlightthickness=0,
+        )
+        b.bind("<Enter>", lambda e: b.configure(bg=hover) if str(b["state"]) != "disabled" else None)
+        b.bind("<Leave>", lambda e: b.configure(bg=bg) if str(b["state"]) != "disabled" else None)
+        return b
+
+    def _show_page(self, name: str) -> None:
+        for key, page in self.pages.items():
+            if key == name:
+                page.pack(fill="both", expand=True)
+            else:
+                page.pack_forget()
+        self.page = name
+
+    # ---------- log ----------
+    def _log(self, text: str, kind: str = "normal") -> None:
+        try:
+            self.log_text.configure(state="normal")
+            stamp = time.strftime("%H:%M:%S")
+            self.log_text.insert("end", f"[{stamp}] {text}\n", kind)
+            self.log_text.see("end")
+            self.log_text.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _post(self, kind: str, payload=None) -> None:
+        self.q.put((kind, payload))
+
+    def _poll(self) -> None:
+        if self._closed:
+            return
+        try:
+            while True:
+                kind, payload = self.q.get_nowait()
+                self._handle(kind, payload)
+        except queue.Empty:
+            pass
+        try:
+            self._after_id = self.win.after(100, self._poll)
+        except Exception:
+            pass
+
+    # ---------- ações ----------
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        try:
+            self.action_btn.configure(state="disabled" if busy else "normal")
+            self.signin_btn.configure(state="disabled" if busy else "normal")
+        except Exception:
+            pass
+
+    def _progress(self, text: str) -> None:
+        self._post("progress", text)
+
+    def _start_auto(self) -> None:
+        if self.busy:
+            return
+        self._show_page("setup")
+        self.signin_frame.pack_forget()
+        self.verify_frame.pack_forget()
+        self._set_busy(True)
+        self.progress_label.configure(text=self.tr("wiz_status_working"))
+        threading.Thread(target=self._auto_worker, daemon=True).start()
+
+    def _auto_worker(self) -> None:
+        try:
+            if not preparo.wsl_installed():
+                ok, out = preparo.install_wsl(self._progress)
+                if not ok:
+                    self._post("reboot", out)
+                    return
+            if not preparo.distro_exists():
+                ok, out = preparo.install_ubuntu(self._progress)
+                if not ok:
+                    self._post("error", out or "ubuntu")
+                    return
+            preparo.ensure_linux_user(self._progress)
+            if not preparo.systemd_active() or not preparo.cli_installed():
+                preparo.run_setup(self._progress)
+            if not preparo.logged_in():
+                self._post("need_signin", None)
+                return
+            self._connect_worker()
+        except preparo.PrepError as e:
+            self._post("error", e.message)
+        except Exception as e:
+            self._post("error", str(e))
+
+    def _connect_worker(self) -> None:
+        try:
+            self._progress(self.tr("wiz_connecting"))
+            preparo._connect_proton(self._progress)
+            host = motor.WSL_SOCKS_HOST
+            port = motor.WSL_SOCKS_PORT
+            try:
+                preparo.ensure_proxy(self._progress, host, port)
+            except preparo.PrepError:
+                preparo._restart_proxy()
+                time.sleep(2.0)
+                preparo.ensure_proxy(self._progress, host, port)
+            self._post("done", None)
+        except preparo.PrepError as e:
+            self._post("error", e.message)
+        except Exception as e:
+            self._post("error", str(e))
+
+    def _recheck(self) -> None:
+        if self.busy:
+            return
+        self._show_page("setup")
+        self._set_busy(True)
+        self.progress_label.configure(text=self.tr("wiz_status_checking"))
+        threading.Thread(target=self._check_worker, daemon=True).start()
+
+    def _check_worker(self) -> None:
+        try:
+            wsl_ok = preparo.wsl_installed()
+            ubuntu_ok = wsl_ok and preparo.distro_exists()
+            systemd_ok = ubuntu_ok and preparo.systemd_active()
+            cli_ok = ubuntu_ok and preparo.cli_installed()
+            login_ok = cli_ok and preparo.logged_in()
+            self._post("checks", {
+                "wsl": wsl_ok, "ubuntu": ubuntu_ok, "systemd": systemd_ok, "cli": cli_ok, "login": login_ok,
+            })
+        except Exception as e:
+            self._post("error", str(e))
+
+    def _submit_signin(self) -> None:
+        if self.busy:
+            return
+        email = self.email_entry.get().strip()
+        password = self.pass_entry.get()
+        if not email or not password:
+            self.signin_msg.configure(text=self.tr("wiz_signin_bad"))
+            return
+        self._signin_email = email
+        self._signin_password = password
+        self.signin_msg.configure(text="")
+        self._set_busy(True)
+        self.signin_btn.configure(state="disabled")
+        self.progress_label.configure(text=self.tr("wiz_signin_waiting"))
+        threading.Thread(target=self._signin_worker, args=(email, password), daemon=True).start()
+
+    def _signin_worker(self, email: str, password: str) -> None:
+        session = preparo.SigninSession(email)
+        self._session = session
+        try:
+            session.start()
+            while True:
+                ev = session.read_event()
+                if ev is None:
+                    self._post("signin_error", "login_falhou")
+                    return
+                kind = ev.get("event")
+                if kind == "password_required":
+                    session.send(password)
+                elif kind == "totp_required":
+                    self._post("signin_totp", None)
+                    code = self.reply_q.get()
+                    session.send(code)
+                elif kind == "verification_required":
+                    self._post("signin_verify", ev.get("url", ""))
+                    self.reply_q.get()
+                    session.send("")
+                elif kind == "success":
+                    self._post("signin_ok", ev.get("account", ""))
+                    return
+                elif kind == "error":
+                    self._post("signin_error", ev.get("message", ""))
+                    return
+        except Exception as e:
+            self._post("signin_error", str(e))
+        finally:
+            session.close()
+            self._session = None
+
+    def _submit_totp(self) -> None:
+        code = self.totp_entry.get().strip()
+        if not code:
+            return
+        self.totp_label.grid_remove()
+        self.totp_entry.grid_remove()
+        self.totp_btn.pack_forget()
+        self.reply_q.put(code)
+
+    def _open_verify_url(self) -> None:
+        if self._verify_url:
+            try:
+                webbrowser.open(self._verify_url)
+            except Exception:
+                pass
+
+    def _confirm_verify(self) -> None:
+        self.verify_frame.pack_forget()
+        self.reply_q.put("")
+
+    def _reboot_now(self) -> None:
+        try:
+            subprocess.Popen(["shutdown", "/r", "/t", "5"], creationflags=motor.CREATE_NO_WINDOW)
+        except Exception:
+            pass
+        self._on_close()
+
+    def _finish(self) -> None:
+        self.ok = True
+        self._close_window()
+
+    def _on_close(self) -> None:
+        self.ok = False
+        self._close_window()
+
+    def _close_window(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._session is not None:
+            self._session.close()
+        try:
+            if self._after_id is not None:
+                self.win.after_cancel(self._after_id)
+        except Exception:
+            pass
+        try:
+            if not self.standalone:
+                try:
+                    self.win.grab_release()
+                except Exception:
+                    pass
+            self.win.destroy()
+        except Exception:
+            pass
+
+    # ---------- eventos da thread ----------
+    def _handle(self, kind: str, payload) -> None:
+        if kind == "progress":
+            text = self.i18n.t("wiz_progress_prefix", text=str(payload))
+            self.progress_label.configure(text=text)
+            self._log(str(payload))
+        elif kind == "checks":
+            self.checks = payload or {}
+            all_ok = True
+            for key, (dot, status) in self._check_rows.items():
+                ok = bool(self.checks.get(key))
+                if ok:
+                    dot.configure(text="✓", fg=GREEN_TEXT)
+                    status.configure(text=self.tr("wiz_status_ok"), fg=GREEN_TEXT)
+                else:
+                    all_ok = False
+                    dot.configure(text="•", fg=ACCENT)
+                    status.configure(text=self.tr("wiz_status_missing"), fg=ACCENT_HOVER)
+            self._set_busy(False)
+            if all_ok:
+                self._show_page("done")
+            else:
+                self.progress_label.configure(text=self.tr("wiz_action_hint"))
+        elif kind == "need_signin":
+            self._set_busy(False)
+            self.progress_label.configure(text=self.tr("wiz_signin_hint"))
+            self.signin_frame.pack(fill="x", padx=28, pady=(8, 4), before=self.action_btn.master)
+            self.email_entry.focus_set()
+        elif kind == "signin_totp":
+            self.progress_label.configure(text=self.tr("wiz_signin_2fa"))
+            self.totp_label.grid(row=2, column=0, sticky="w", pady=2)
+            self.totp_entry.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=2)
+            self.totp_btn.pack(in_=self.signin_row, side="left", padx=(8, 0))
+            self.totp_entry.focus_set()
+        elif kind == "signin_verify":
+            self._verify_url = str(payload or "")
+            self.progress_label.configure(text=self.tr("wiz_signin_verify"))
+            self.verify_label.configure(text=self._verify_url or self.tr("wiz_signin_verify"))
+            self.verify_frame.pack(fill="x", padx=28, pady=(8, 4), before=self.action_btn.master)
+        elif kind == "signin_ok":
+            self._log(self.tr("wiz_signin_ok"), "ok")
+            self.signin_frame.pack_forget()
+            self.verify_frame.pack_forget()
+            self._set_busy(True)
+            self.progress_label.configure(text=self.tr("wiz_connecting"))
+            threading.Thread(target=self._connect_worker, daemon=True).start()
+        elif kind == "signin_error":
+            self._set_busy(False)
+            msg = str(payload or "")
+            if msg == "authentication_failed":
+                text = self.tr("wiz_signin_bad")
+            elif msg == "invalid_2fa":
+                text = self.tr("wiz_signin_2fa_bad")
+            else:
+                text = self.tr("wiz_error_body", detail=msg[:300])
+            self.signin_msg.configure(text=text)
+            self.progress_label.configure(text="")
+            self._log(text, "err")
+        elif kind == "done":
+            self._set_busy(False)
+            self._show_page("done")
+        elif kind == "reboot":
+            self._set_busy(False)
+            self._show_page("reboot")
+        elif kind == "error":
+            self._set_busy(False)
+            text = self.tr("wiz_error_body", detail=str(payload or "")[:400])
+            self.progress_label.configure(text=text)
+            self._log(text, "err")
+
+    # ---------- execução ----------
+    def run(self) -> bool:
+        if self.standalone:
+            self.win.mainloop()
+        else:
+            try:
+                self.win.grab_set()
+            except Exception:
+                pass
+            self.win.wait_window()
+        return self.ok
+
+
+def run_standalone() -> bool:
+    w = Wizard(None)
+    return w.run()
+
+
+def run_modal(parent: tk.Misc) -> bool:
+    w = Wizard(parent)
+    return w.run()

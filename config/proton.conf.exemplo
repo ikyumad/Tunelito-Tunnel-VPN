@@ -1,0 +1,17 @@
+# Exemplo de arquivo de configuração WireGuard do Proton VPN.
+# Baixe o seu em: account.protonvpn.com -> Downloads -> WireGuard configuration
+# (disponível para planos pagos do Proton VPN).
+# Salve o arquivo baixado como: config\proton.conf
+# Ou use o botão "Escolher arquivo .conf..." na ferramenta.
+
+[Interface]
+PrivateKey = SUA_CHAVE_PRIVADA_AQUI
+Address = 10.2.0.2/32
+DNS = 10.2.0.1
+MTU = 1420
+
+[Peer]
+PublicKey = CHAVE_PUBLICA_DO_SERVIDOR_AQUI
+AllowedIPs = 0.0.0.0/0
+Endpoint = IP_DO_SERVIDOR:51820
+PersistentKeepalive = 25

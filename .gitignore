@@ -1,0 +1,29 @@
+# Build / distribuição
+dist/
+build/cache/
+build/pyinstaller/
+build/stage/
+build/*.spec
+bin/
+*.exe
+
+# Dados de execução e locais
+logs/
+runtime/
+config/preferencias.json
+config/apps.json
+config/proton.conf
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Capy
+.capy-managed.json

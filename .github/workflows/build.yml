@@ -1,0 +1,27 @@
+name: build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip pillow pyinstaller
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build exe and installer
+        run: python scripts/build.py --installer
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tunelito-Setup
+          path: dist/Tunelito-Setup-*.exe

@@ -1,0 +1,574 @@
+"""Preparo automático do modo WSL2 Proton: WSL, Proton Linux, proxy SOCKS e app do Windows."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import motor
+
+BASE_DIR = Path(__file__).resolve().parent
+PROTON_CTL = motor.PROTON_CTL
+WSL_DISTRO = os.environ.get("TUNELITO_WSL_DISTRO", "Ubuntu")
+WSL_USER = os.environ.get("TUNELITO_WSL_USER", "")
+PROXY_SERVICE = "proton-socks"
+KEEPALIVE_MARK = "tunelito-keepalive"
+PROTON_ENV = "PROTON_LOADER_OVERRIDES=keyring=json"
+WSL_DIR = motor.RES_DIR / "wsl"
+DEFAULT_LINUX_USER = "tunelito"
+
+
+def _proton(args: str) -> str:
+    return f"{PROTON_ENV} protonvpn {args}"
+
+
+class PrepError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _decode(raw: bytes) -> str:
+    text = raw.decode("utf-8", "replace")
+    return text.replace("\x00", "").replace("\r", "").strip()
+
+
+def _decode_wsl(raw: bytes) -> str:
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in raw[:80]:
+        text = raw.decode("utf-16le", "ignore")
+    else:
+        text = raw.decode("utf-8", "replace")
+    return text.replace("\x00", "").replace("\r", "").strip()
+
+
+def wsl_run(cmd: str, timeout: float = 60, root: bool = False, user: str | None = None, input: bytes | None = None) -> tuple[int, str]:
+    args = ["wsl", "-d", WSL_DISTRO]
+    if root:
+        args += ["-u", "root"]
+    elif user:
+        args += ["-u", user]
+    args += ["--", "bash", "-lc", cmd]
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            timeout=timeout,
+            creationflags=motor.CREATE_NO_WINDOW,
+            input=input,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, f"tempo esgotado ({int(timeout)}s)"
+    except FileNotFoundError:
+        return 127, "comando wsl não encontrado"
+    return proc.returncode, _decode(proc.stdout + proc.stderr)
+
+
+def wsl_list_distros() -> list[str]:
+    try:
+        proc = subprocess.run(["wsl", "-l", "-q"], capture_output=True, timeout=20, creationflags=motor.CREATE_NO_WINDOW)
+    except Exception:
+        return []
+    text = _decode_wsl(proc.stdout + proc.stderr)
+    out = []
+    for line in text.splitlines():
+        name = line.strip().lstrip("*").strip()
+        if name and "installed" not in name.lower() and "instalado" not in name.lower():
+            out.append(name)
+    return out
+
+
+def wsl_installed() -> bool:
+    try:
+        proc = subprocess.run(["wsl", "--status"], capture_output=True, timeout=20, creationflags=motor.CREATE_NO_WINDOW)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return False
+    text = _decode_wsl(proc.stdout + proc.stderr)
+    low = text.lower()
+    if "not installed" in low or "não está instalado" in low or "não foi possível" in low:
+        return False
+    if proc.returncode == 0 and text:
+        return True
+    return "default version" in low or "versão padrão" in low or "kernel version" in low
+
+
+def distro_exists() -> bool:
+    return any(d.lower() == WSL_DISTRO.lower() for d in wsl_list_distros())
+
+
+def default_user() -> str:
+    rc, out = wsl_run("id -un", timeout=30)
+    if rc == 0 and out and out.strip() != "root":
+        return out.strip().splitlines()[-1].strip()
+    return ""
+
+
+def systemd_active() -> bool:
+    rc, out = wsl_run("ps -p 1 -o comm=", timeout=20)
+    return rc == 0 and out.strip() == "systemd"
+
+
+def cli_installed() -> bool:
+    rc, out = wsl_run("command -v protonvpn >/dev/null 2>&1 && echo yes", timeout=20)
+    return rc == 0 and "yes" in out
+
+
+def logged_in() -> bool:
+    rc, out = wsl_run(_proton("info"), timeout=30)
+    return _account_ok(out)
+
+
+def proxy_active() -> bool:
+    rc, out = wsl_run(f"systemctl is-active {PROXY_SERVICE}", timeout=20)
+    return rc == 0 and out.strip() == "active"
+
+
+def needs_wizard() -> bool:
+    if not wsl_installed():
+        return True
+    if not distro_exists():
+        return True
+    if not systemd_active():
+        return True
+    if not cli_installed():
+        return True
+    if not logged_in():
+        return True
+    return False
+
+
+def win_to_wsl_path(path: Path) -> str:
+    s = str(Path(path).resolve())
+    if len(s) >= 2 and s[1] == ":":
+        drive = s[0].lower()
+        rest = s[2:].replace("\\", "/")
+        return f"/mnt/{drive}{rest}"
+    return s.replace("\\", "/")
+
+
+def stage_script(name: str) -> Path:
+    src = WSL_DIR / name
+    dst = Path(tempfile.gettempdir()) / f"tunelito_{name}"
+    shutil.copyfile(src, dst)
+    return dst
+
+
+def ensure_linux_user(progress) -> str:
+    user = default_user()
+    if user:
+        return user
+    progress("Criando o usuário Linux do Tunelito...")
+    wsl_run(
+        f"id -u {DEFAULT_LINUX_USER} >/dev/null 2>&1 || useradd -m -s /bin/bash {DEFAULT_LINUX_USER}; "
+        f"usermod -aG sudo {DEFAULT_LINUX_USER}",
+        timeout=60,
+        root=True,
+    )
+    wsl_run(
+        f"if grep -q '^\\[user\\]' /etc/wsl.conf 2>/dev/null; then "
+        f"sed -i 's/^default=.*/default={DEFAULT_LINUX_USER}/' /etc/wsl.conf; "
+        f"else printf '\\n[user]\\ndefault={DEFAULT_LINUX_USER}\\n' >> /etc/wsl.conf; fi",
+        timeout=30,
+        root=True,
+    )
+    try:
+        subprocess.run(["wsl", "--terminate", WSL_DISTRO], capture_output=True, timeout=30, creationflags=motor.CREATE_NO_WINDOW)
+    except Exception:
+        pass
+    time.sleep(1.5)
+    return default_user() or DEFAULT_LINUX_USER
+
+
+def run_setup(progress) -> None:
+    script = stage_script("setup_proton_wsl.sh")
+    wsl_path = win_to_wsl_path(script)
+    for _ in range(3):
+        progress("Preparando o Ubuntu (pacotes, Proton VPN CLI, proxy)...")
+        rc, out = wsl_run(f"bash '{wsl_path}'", timeout=1200, root=True)
+        if rc == 0:
+            return
+        if rc == 42:
+            progress("Ativando o systemd no Ubuntu e reiniciando o WSL...")
+            try:
+                subprocess.run(["wsl", "--shutdown"], capture_output=True, timeout=60, creationflags=motor.CREATE_NO_WINDOW)
+            except Exception:
+                pass
+            time.sleep(3.0)
+            continue
+        raise PrepError("setup", f"Falha ao preparar o Ubuntu (código {rc}). Detalhe: {out[-500:]}")
+    raise PrepError("setup", "Não foi possível concluir o preparo do Ubuntu.")
+
+
+def install_wsl(progress) -> tuple[bool, str]:
+    progress("Instalando o WSL2... isso pode levar alguns minutos.")
+    try:
+        proc = subprocess.run(
+            ["wsl", "--install", "--no-distribution"],
+            capture_output=True,
+            timeout=900,
+            creationflags=motor.CREATE_NO_WINDOW,
+        )
+        out = _decode_wsl(proc.stdout + proc.stderr)
+    except subprocess.TimeoutExpired:
+        return False, "tempo esgotado ao instalar o WSL2"
+    except Exception as e:
+        return False, str(e)
+    return wsl_installed(), out
+
+
+def install_ubuntu(progress) -> tuple[bool, str]:
+    progress("Baixando e instalando o Ubuntu... isso pode levar alguns minutos.")
+    try:
+        proc = subprocess.run(
+            ["wsl", "--install", "-d", WSL_DISTRO, "--no-launch"],
+            capture_output=True,
+            timeout=1800,
+            creationflags=motor.CREATE_NO_WINDOW,
+        )
+        out = _decode_wsl(proc.stdout + proc.stderr)
+    except subprocess.TimeoutExpired:
+        return False, "tempo esgotado ao instalar o Ubuntu"
+    except Exception as e:
+        return False, str(e)
+    return distro_exists(), out
+
+
+class SigninSession:
+    """Conversa com wsl/signin_pty.py (login do CLI do Proton dentro do WSL)."""
+
+    def __init__(self, email: str) -> None:
+        self.email = email
+        self.proc: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        script = stage_script("signin_pty.py")
+        wsl_path = win_to_wsl_path(script)
+        self.proc = subprocess.Popen(
+            ["wsl", "-d", WSL_DISTRO, "--", "python3", wsl_path, self.email],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=motor.CREATE_NO_WINDOW,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+
+    def read_event(self) -> dict | None:
+        if self.proc is None or self.proc.stdout is None:
+            return None
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                return None
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(data, dict):
+                return data
+
+    def send(self, value: str) -> None:
+        if self.proc is not None and self.proc.stdin is not None:
+            try:
+                self.proc.stdin.write(json.dumps({"value": value}) + "\n")
+                self.proc.stdin.flush()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        if self.proc is None:
+            return
+        try:
+            if self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=4)
+                except Exception:
+                    self.proc.kill()
+        except Exception:
+            pass
+        self.proc = None
+
+
+def start_keepalive() -> subprocess.Popen | None:
+    try:
+        return subprocess.Popen(
+            ["wsl", "-d", WSL_DISTRO, "--", "bash", "-lc", f"exec -a {KEEPALIVE_MARK} sleep infinity"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=motor.CREATE_NO_WINDOW,
+        )
+    except Exception:
+        return None
+
+
+def stop_keepalive(proc: subprocess.Popen | None) -> None:
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    try:
+        wsl_run(f"pkill -f '^{KEEPALIVE_MARK}' || true", timeout=10)
+    except Exception:
+        pass
+
+
+def ensure_wsl(progress) -> None:
+    progress("Iniciando o WSL (Ubuntu)...")
+    if not wsl_installed() or not distro_exists():
+        raise PrepError(
+            "wizard",
+            "O WSL2/Ubuntu ainda não está configurado. Use o assistente para instalar e configurar.",
+        )
+    rc, out = wsl_run("echo ok", timeout=90)
+    if rc != 0 or "ok" not in out:
+        raise PrepError(
+            "wizard",
+            "Não foi possível iniciar o WSL (Ubuntu). Use o assistente para conferir a instalação. "
+            f"Detalhe: {out[:200] or 'sem resposta'}",
+        )
+
+
+def ensure_windows_proton_off(progress) -> None:
+    if not motor.proton_adapter_up():
+        return
+    progress("Desconectando o app Proton VPN do Windows...")
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PROTON_CTL), "-Action", "disconnect"],
+            capture_output=True,
+            timeout=45,
+            creationflags=motor.CREATE_NO_WINDOW,
+        )
+        out = _decode(proc.stdout + proc.stderr)
+    except Exception as e:
+        out = str(e)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not motor.proton_adapter_up():
+            return
+        time.sleep(1.0)
+    raise PrepError(
+        "proton_app",
+        "O app Proton VPN do Windows está conectado e não foi possível desconectá-lo automaticamente "
+        "(o modo WSL2 exige o app do Windows desconectado). Abra o app Proton VPN, clique em Desconectar "
+        f"e depois em Tentar de novo. Detalhe: {out[:200] or 'sem resposta'}",
+    )
+
+
+def _login_error(detail: str = "") -> PrepError:
+    return PrepError(
+        "login",
+        "A sessão do Proton VPN no WSL expirou ou não está logada. Use o assistente (Abrir assistente) "
+        "para entrar de novo com seu e-mail e senha do Proton. Depois clique em Tentar de novo."
+        + (f" Detalhe: {detail[:200]}" if detail else ""),
+    )
+
+
+def _parse_status(out: str) -> dict:
+    info = {"connected": False, "server": "", "server_line": "", "ip": ""}
+    if re.search(r"Status:\s*Connected", out, re.I):
+        info["connected"] = True
+    m = re.search(r"Server:\s*(.+)", out)
+    if m:
+        info["server_line"] = m.group(1).strip()
+        info["server"] = info["server_line"].split(" in ")[0].strip()
+    return info
+
+
+def _parse_connect(out: str) -> dict:
+    info = {"server": "", "server_line": "", "ip": ""}
+    m = re.search(r"Connected to\s+(.+?)\s+in\s+(.+?)\.", out)
+    if m:
+        info["server"] = m.group(1).strip()
+        info["server_line"] = f"{m.group(1).strip()} in {m.group(2).strip()}"
+    m2 = re.search(r"Your new IP address is\s+(\d{1,3}(?:\.\d{1,3}){3})", out)
+    if m2:
+        info["ip"] = m2.group(1)
+    return info
+
+
+def _proton_iface_up() -> bool:
+    rc, out = wsl_run(
+        "ip -o link show up | grep -E '^[0-9]+: (proton|tun|wg)' | grep -v -E 'killswitch|ipv6leak|ksintrf' | head -1",
+        timeout=20,
+    )
+    return rc == 0 and bool(out.strip())
+
+
+def _account_ok(out: str) -> bool:
+    return "Account:" in out and "None" not in out.split("Account:", 1)[1][:20]
+
+
+def _check_logged_in() -> None:
+    last = ""
+    for attempt in range(2):
+        rc, out = wsl_run(_proton("info"), timeout=30)
+        last = out
+        if _account_ok(out):
+            return
+        low = out.lower()
+        if any(k in low for k in ("sign in", "signin", "not logged", "unauthorized", "authentication", "login", "no account")):
+            raise _login_error(out)
+        if out and rc != 0:
+            raise _login_error(out)
+        time.sleep(2.0)
+    rc, out = wsl_run("timeout 15 protonvpn info", timeout=25)
+    if _account_ok(out):
+        try:
+            script = stage_script("migrar_sessao.py")
+            wsl_run(f"timeout 25 python3 '{win_to_wsl_path(script)}'", timeout=35)
+        except Exception:
+            pass
+        rc, out = wsl_run(_proton("info"), timeout=30)
+        if _account_ok(out):
+            return
+    if not last.strip():
+        raise PrepError(
+            "cli",
+            "O CLI do Proton VPN no WSL não respondeu. Clique em Tentar de novo; se continuar, use o assistente.",
+        )
+    raise _login_error(last or out)
+
+
+def _connect_proton(progress) -> dict:
+    progress("Conectando o Proton VPN no WSL (pode levar alguns segundos)...")
+    out = ""
+    rc = 1
+    for attempt in range(4):
+        rc, out = wsl_run(_proton("connect"), timeout=150)
+        low = out.lower()
+        if any(k in low for k in ("sign in", "signin", "not logged", "unauthorized", "authentication", "login")):
+            raise _login_error(out)
+        if rc == 0 and "Connected to" in out:
+            break
+        if attempt == 0:
+            time.sleep(3.0)
+        elif attempt == 1:
+            progress("Conexão falhou; reiniciando os serviços de rede do WSL...")
+            wsl_run("systemctl restart NetworkManager me.proton.vpn.split_tunneling.service", timeout=40, root=True)
+            time.sleep(4.0)
+        elif attempt == 2:
+            progress("Conexão falhou; reiniciando o WSL para limpar o estado...")
+            try:
+                subprocess.run(["wsl", "--shutdown"], capture_output=True, timeout=30, creationflags=motor.CREATE_NO_WINDOW)
+            except Exception:
+                pass
+            time.sleep(3.0)
+            ensure_wsl(progress)
+            time.sleep(3.0)
+    if "Connected to" not in out:
+        raise PrepError(
+            "connect",
+            "Não foi possível conectar o Proton VPN dentro do WSL. Clique em Tentar de novo; se continuar, "
+            f"use o assistente (protonvpn status). Detalhe: {out[:300] or 'sem resposta'}",
+        )
+    info = _parse_connect(out)
+    deadline = time.time() + 25
+    while time.time() < deadline:
+        if _proton_iface_up():
+            break
+        time.sleep(1.0)
+    if not _proton_iface_up():
+        raise PrepError(
+            "connect",
+            "O Proton VPN disse que conectou, mas a interface do túnel (proton0) não apareceu no WSL. "
+            "Clique em Tentar de novo.",
+        )
+    return info
+
+
+def ensure_proton_linux(progress) -> dict:
+    progress("Verificando a conexão do Proton VPN no WSL...")
+    _check_logged_in()
+    rc, out = wsl_run(_proton("status"), timeout=30)
+    st = _parse_status(out)
+    if st["connected"] and _proton_iface_up():
+        if not st["ip"]:
+            ok, ip = motor.test_socks_proxy(motor.WSL_SOCKS_HOST, motor.WSL_SOCKS_PORT, timeout=8)
+            st["ip"] = ip if ok else ""
+        return st
+    if st["connected"] and not _proton_iface_up():
+        wsl_run(_proton("disconnect"), timeout=30)
+    info = _connect_proton(progress)
+    rc, out = wsl_run(_proton("status"), timeout=30)
+    st2 = _parse_status(out)
+    if st2.get("server_line"):
+        info["server_line"] = st2["server_line"]
+        info["server"] = st2.get("server") or info["server"]
+    return info
+
+
+def _proxy_active() -> bool:
+    rc, out = wsl_run(f"systemctl is-active {PROXY_SERVICE}", timeout=20)
+    return rc == 0 and out.strip() == "active"
+
+
+def _restart_proxy() -> None:
+    wsl_run(f"systemctl restart {PROXY_SERVICE}", timeout=30, root=True)
+
+
+def ensure_proxy(progress, host: str, port: int) -> str:
+    progress("Verificando o proxy SOCKS do WSL...")
+    if not _proxy_active():
+        _restart_proxy()
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if _proxy_active():
+                break
+            time.sleep(1.0)
+    if not _proxy_active():
+        rc, out = wsl_run(f"systemctl status {PROXY_SERVICE} --no-pager -n 8", timeout=20)
+        raise PrepError(
+            "proxy",
+            "O serviço do proxy SOCKS (proton-socks) não está ativo no WSL. Clique em Tentar de novo; "
+            f"se continuar, use o assistente. Detalhe: {out[:300] or 'sem resposta'}",
+        )
+    last = ""
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        ok, res = motor.test_socks_proxy(host, port, timeout=10)
+        if ok:
+            return res
+        last = res
+        time.sleep(2.0)
+    raise PrepError("proxy", f"O proxy SOCKS do WSL ({host}:{port}) não respondeu: {last}")
+
+
+def preparar_wsl(progress, host: str = motor.WSL_SOCKS_HOST, port: int = motor.WSL_SOCKS_PORT) -> dict:
+    ensure_wsl(progress)
+    ensure_windows_proton_off(progress)
+    info = ensure_proton_linux(progress)
+    try:
+        proxy_ip = ensure_proxy(progress, host, port)
+    except PrepError as e:
+        if e.code != "proxy":
+            raise
+        progress("Proxy não respondeu; reconectando o Proton VPN no WSL...")
+        wsl_run(_proton("disconnect"), timeout=30)
+        time.sleep(2.0)
+        info = _connect_proton(progress)
+        _restart_proxy()
+        time.sleep(2.0)
+        proxy_ip = ensure_proxy(progress, host, port)
+    if not info.get("ip"):
+        info["ip"] = proxy_ip
+    return {
+        "server": info.get("server") or "Proton VPN",
+        "server_line": info.get("server_line") or info.get("server") or "Proton VPN",
+        "ip": info.get("ip") or proxy_ip,
+        "proxy_ip": proxy_ip,
+    }
