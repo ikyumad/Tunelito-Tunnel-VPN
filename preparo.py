@@ -11,6 +11,7 @@ import threading
 import time
 from pathlib import Path
 
+import diagnostico
 import motor
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -57,13 +58,14 @@ def _decode_wsl(raw: bytes) -> str:
     return text.replace("\x00", "").replace("\r", "").strip()
 
 
-def wsl_run(cmd: str, timeout: float = 60, root: bool = False, user: str | None = None, input: bytes | None = None) -> tuple[int, str]:
+def wsl_run(cmd: str, timeout: float = 60, root: bool = False, user: str | None = None, input: bytes | None = None, quiet: bool = False) -> tuple[int, str]:
     args = ["wsl", "-d", WSL_DISTRO]
     if root:
         args += ["-u", "root"]
     elif user:
         args += ["-u", user]
     args += ["--", "bash", "-lc", cmd]
+    started = time.time()
     try:
         proc = subprocess.run(
             args,
@@ -73,10 +75,19 @@ def wsl_run(cmd: str, timeout: float = 60, root: bool = False, user: str | None 
             input=input,
         )
     except subprocess.TimeoutExpired:
-        return 124, f"tempo esgotado ({int(timeout)}s)"
+        out = f"tempo esgotado ({int(timeout)}s)"
+        if not quiet:
+            diagnostico.log_wsl(cmd, 124, out, time.time() - started)
+        return 124, out
     except FileNotFoundError:
-        return 127, "comando wsl não encontrado"
-    return proc.returncode, _decode(proc.stdout + proc.stderr)
+        out = "comando wsl não encontrado"
+        if not quiet:
+            diagnostico.log_wsl(cmd, 127, out, time.time() - started)
+        return 127, out
+    out = _decode(proc.stdout + proc.stderr)
+    if not quiet:
+        diagnostico.log_wsl(cmd, proc.returncode, out, time.time() - started)
+    return proc.returncode, out
 
 
 def wsl_list_distros() -> list[str]:
@@ -634,12 +645,40 @@ def _check_logged_in() -> None:
     raise _login_error(last or out)
 
 
+def _cleanup_proton_state() -> None:
+    """Remove sobras de tentativas anteriores antes de conectar o Proton.
+
+    O CLI do Proton cria a conexao ``pvpn-killswitch-ipv6`` (interface
+    ``ipv6leakintrf0``) e espera o sinal "device-added" do NetworkManager para
+    saber que a interface subiu. Se a interface ja existir (sobra de uma sessao
+    anterior, que sobrevive ao ``wsl --terminate``), o sinal nao dispara, o CLI
+    estoura o timeout de 10s e o connect falha mesmo com o tunel tendo subido
+    (erro "o Proton VPN disse que conectou, mas a interface do tunel nao
+    apareceu"). Limpar conexoes e interfaces do kill switch antes de conectar
+    evita esse estado.
+    """
+    cmds = [
+        "nmcli con delete pvpn-killswitch-ipv6",
+        "nmcli con delete pvpn-killswitch-ipv6-perm",
+        "nmcli con delete pvpn-killswitch",
+        "nmcli con delete pvpn-killswitch-perm",
+        "ip link del ipv6leakintrf0",
+        "ip link del ipv6leakintrf1",
+        "ip link del pvpnksintrf0",
+        "ip link del pvpnksintrf1",
+        "ip link del proton0",
+        "ip link del dummy0",
+    ]
+    wsl_run("; ".join(f"{c} 2>/dev/null" for c in cmds) + "; true", timeout=30, root=True)
+
+
 def _connect_proton(progress) -> dict:
     progress("Conectando o Proton VPN no WSL (pode levar alguns segundos)...")
     out = ""
     info: dict = {}
     last = ""
     for attempt in range(4):
+        _cleanup_proton_state()
         rc, out = wsl_run(_proton("connect"), timeout=150)
         low = out.lower()
         if any(k in low for k in ("sign in", "signin", "not logged", "unauthorized", "authentication", "login")):
@@ -675,6 +714,7 @@ def _connect_proton(progress) -> dict:
             time.sleep(3.0)
     if not info or not _proton_iface_up():
         diag = _connect_diag()
+        diagnostico.snapshot(f"falha ao conectar o Proton VPN no WSL (ultimo erro: {last or 'connect'})")
         if last == "interface":
             msg = ("O Proton VPN disse que conectou, mas a interface do túnel (proton0) não apareceu no WSL. "
                    "Clique em Tentar de novo.")
@@ -691,6 +731,7 @@ def _connect_proton(progress) -> dict:
             break
         wsl_run(_proton("disconnect"), timeout=30)
         time.sleep(1.5)
+        _cleanup_proton_state()
         rc2, out2 = wsl_run(_proton("connect"), timeout=150)
         if rc2 == 0 and "Connected to" in out2 and _wait_iface(30):
             info2 = _parse_connect(out2)
@@ -701,6 +742,7 @@ def _connect_proton(progress) -> dict:
             # A tentativa extra falhou: restaura a conexao com o servidor free.
             wsl_run(_proton("disconnect"), timeout=30)
             time.sleep(1.5)
+            _cleanup_proton_state()
             rc3, out3 = wsl_run(_proton("connect"), timeout=150)
             if rc3 == 0 and "Connected to" in out3 and _wait_iface(30):
                 info3 = _parse_connect(out3)
@@ -708,6 +750,7 @@ def _connect_proton(progress) -> dict:
                     info = info3
                 _fix_tunnel_mtu()
             else:
+                diagnostico.snapshot("falha ao reconectar o Proton VPN depois de trocar de servidor")
                 raise PrepError(
                     "connect",
                     "Não foi possível reconectar o Proton VPN no WSL depois de trocar de servidor. "

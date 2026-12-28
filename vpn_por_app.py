@@ -21,12 +21,14 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
+import atualizacao  # noqa: E402
+import diagnostico  # noqa: E402
 import i18n  # noqa: E402
 import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -834,6 +836,14 @@ class App:
         self.cfg_label: tk.Label | None = None
         self.proton_label: tk.Label | None = None
         self.proton_btn: tk.Button | None = None
+        self.update_info: dict | None = None
+        self.update_busy = False
+        self.update_btn: tk.Button | None = None
+        self.update_status_label: tk.Label | None = None
+        self.update_label: tk.Label | None = None
+        self.log_label: tk.Label | None = None
+        self._update_auto_checked = False
+        self._start_time = time.time()
         self.tray: TrayIcon | None = None
 
         self.mode_var = tk.StringVar(value=self.mode)
@@ -933,6 +943,7 @@ class App:
             ("lang_btn", "lang_bg", self._open_lang_popup),
             ("retry_btn", "retry_bg", self._retry_prep),
             ("ubuntu_btn", "ubuntu_bg", self._open_wizard),
+            ("update_btn", "update_bg", self._on_header_update),
         ):
             cv.tag_bind(tag, "<ButtonPress-1>", lambda e, b=bgtag: self._btn_press(b))
             cv.tag_bind(tag, "<ButtonRelease-1>", lambda e, b=bgtag, c=cmd: self._btn_release(b, c))
@@ -941,7 +952,7 @@ class App:
         for tag, bgtag in (
             ("action_btn", "action_bg"), ("theme_btn", "theme_bg"), ("refresh_btn", "refresh_bg"),
             ("add_btn", "add_bg"), ("adv_btn", "adv_bg"), ("retry_btn", "retry_bg"), ("ubuntu_btn", "ubuntu_bg"),
-            ("lang_btn", "lang_bg"),
+            ("lang_btn", "lang_bg"), ("update_btn", "update_bg"),
         ):
             cv.tag_bind(tag, "<Enter>", lambda e, b=bgtag: self._set_hover(b, True))
             cv.tag_bind(tag, "<Leave>", lambda e, b=bgtag: self._set_hover(b, False))
@@ -1307,7 +1318,7 @@ class App:
         self._last_status_y1 = self.lay["status"][3]
         cv = self.canvas
         cv.delete("draw")
-        self._reset_btn_dy("action_bg", "retry_bg", "ubuntu_bg", "refresh_bg", "add_bg", "adv_bg", "theme_bg", "lang_bg")
+        self._reset_btn_dy("action_bg", "retry_bg", "ubuntu_bg", "refresh_bg", "add_bg", "adv_bg", "theme_bg", "lang_bg", "update_bg")
         # As chaves do cache já incluem cores e tamanhos, então trocar de tema ou de
         # idioma não precisa descartar nada: só um tamanho novo invalida o cache.
         draw_key = (self.W, self.H)
@@ -1361,6 +1372,18 @@ class App:
         cv.create_text(lx0 + 14 + 18 + 8 + 20 + 8, by + 21, text=lang["name"], anchor="w", fill=t["text"], font=self.f_lang, tags=("draw", "lang_btn"))
         cx = lx1 - 12 - 5
         cv.create_line(cx - 4, by + 18, cx, by + 23, cx + 4, by + 18, fill=t["text_muted"], width=1.8, capstyle="round", joinstyle="round", tags=("draw", "lang_btn"))
+        # Versao do Tunelito; quando ha atualizacao vira o botao "Atualizar".
+        if self.update_info:
+            txt = self.tr("hdr_update", version=str(self.update_info.get("version") or ""))
+            tw = self.f_btn_small.measure(txt)
+            ux1 = self.W - 40
+            ux0 = ux1 - (tw + 46)
+            uy0, uy1 = 76, 100
+            self._button_bg(cv, ux0, uy0, ux1, uy1, 9, t["btn_bg"], t["btn_hover"], ("draw", "update_btn"), "update_bg", t["btn_border"], 1)
+            self._draw_icon(cv, "refresh", ux0 + 18, uy0 + 12, t["btn_text"], ("draw", "update_btn"), size=16)
+            cv.create_text(ux0 + 32, uy0 + 12, text=txt, anchor="w", fill=t["btn_text"], font=self.f_btn_small, tags=("draw", "update_btn"))
+        else:
+            cv.create_text(self.W - 40, 88, text=f"v{APP_VERSION}", anchor="e", fill=t["text_muted"], font=self.f_small, tags=("draw",))
 
     def _load_logo(self, height: int, path=None):
         path = path or self.t["logo"]
@@ -1873,6 +1896,7 @@ class App:
     def _log(self, msg: str, kind: str = "normal") -> None:
         stamp = time.strftime("%H:%M:%S")
         motor.log_line(APP_LOG, msg)
+        diagnostico.log(msg, {"ok": "OK", "warn": "AVISO", "err": "ERRO"}.get(kind, "INFO"))
         try:
             self.log_text.configure(state="normal")
             self.log_text.insert("end", f"[{stamp}] ", ("time",))
@@ -2051,8 +2075,20 @@ class App:
                 res = preparo.preparar_wsl(progress, host, port)
                 self.q.put(("prep_ok", (gen, res)))
             except preparo.PrepError as e:
+                if e.code != "connect":
+                    threading.Thread(
+                        target=diagnostico.snapshot,
+                        args=(f"falha no preparo ({e.code}): {e.message}",),
+                        daemon=True,
+                    ).start()
                 self.q.put(("prep_error", (gen, e.code, e.message)))
             except Exception as e:
+                diagnostico.log_exc(f"erro inesperado no preparo: {e}")
+                threading.Thread(
+                    target=diagnostico.snapshot,
+                    args=(f"erro inesperado no preparo: {e}",),
+                    daemon=True,
+                ).start()
                 self.q.put(("prep_error", (gen, "generic", str(e))))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -2576,7 +2612,7 @@ class App:
         win = tk.Toplevel(self.root)
         win.title(f"{APP_NAME} — {self.tr('advanced_title')}")
         win.configure(bg=t["bg"])
-        w, h = 780, 500
+        w, h = 780, 600
         try:
             rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
             rw, rh = self.root.winfo_width(), self.root.winfo_height()
@@ -2584,7 +2620,7 @@ class App:
         except Exception:
             px, py = 200, 120
         win.geometry(f"{w}x{h}+{px}+{py}")
-        win.minsize(720, 460)
+        win.minsize(720, 540)
         win.transient(self.root)
         apply_window_icon(win)
         set_dark_titlebar(win, self.theme_name == "escuro")
@@ -2655,6 +2691,24 @@ class App:
         tk.Label(r3, text=self.tr("adv_auto_off_hint"), bg=t["card"], fg=t["text_muted"], font=self.f_small).pack(side="left")
         self._adv_button(r3, self.tr("adv_test_connection"), self._test_connection).pack(side="right")
 
+        up_card = self._adv_card(outer)
+        self._adv_refs["update_card"] = up_card
+        up_card.pack(fill="x", pady=(0, 10))
+        tk.Label(up_card, text=self.tr("adv_update_title"), bg=t["card"], fg=t["text"], font=self.f_name).pack(anchor="w", padx=14, pady=(12, 6))
+        r4 = tk.Frame(up_card, bg=t["card"])
+        r4.pack(fill="x", padx=14)
+        self.update_label = tk.Label(r4, text=self.tr("adv_update_current", version=APP_VERSION), bg=t["card"], fg=t["text_soft"], font=self.f_sub)
+        self.update_label.pack(side="left")
+        self.update_btn = self._adv_button(r4, self.tr("adv_update_check"), self._on_update_click)
+        self.update_btn.pack(side="right")
+        self.update_status_label = tk.Label(up_card, text="", bg=t["card"], fg=t["text_soft"], font=self.f_small, justify="left", wraplength=700)
+        self.update_status_label.pack(anchor="w", padx=14, pady=(8, 4))
+        r5 = tk.Frame(up_card, bg=t["card"])
+        r5.pack(fill="x", padx=14, pady=(0, 12))
+        self.log_label = tk.Label(r5, text=self.tr("adv_log_path", path=str(diagnostico.log_path())), bg=t["card"], fg=t["text_muted"], font=self.f_small, justify="left", wraplength=520)
+        self.log_label.pack(side="left", fill="x", expand=True)
+        self._adv_button(r5, self.tr("adv_log_open"), self._open_log_folder).pack(side="right")
+
         foot = tk.Frame(outer, bg=t["bg"])
         foot.pack(fill="x", pady=(4, 0))
         self._adv_button(foot, self.tr("adv_close"), self._close_advanced).pack(side="right")
@@ -2663,6 +2717,10 @@ class App:
         self._load_config_label()
         self._update_proton_banner()
         self._update_wsl_status_label()
+        if self.update_info:
+            ver = str(self.update_info.get("version") or "")
+            self._set_update_status(self.tr("adv_update_available", version=ver))
+            self._set_update_button(self.tr("adv_update_download", version=ver))
         self._fade_window(win, 140)
 
     def _close_advanced(self) -> None:
@@ -2677,6 +2735,10 @@ class App:
         self.cfg_label = None
         self.proton_label = None
         self.proton_btn = None
+        self.update_btn = None
+        self.update_status_label = None
+        self.update_label = None
+        self.log_label = None
 
     # ---------- Apps (rede) ----------
     def _refresh_apps_async(self) -> None:
@@ -2732,6 +2794,97 @@ class App:
             self._poll_net_async()
 
         threading.Thread(target=worker, daemon=True).start()
+
+    # ---------- Atualizacao / log ----------
+    def _open_log_folder(self) -> None:
+        try:
+            os.startfile(str(diagnostico.log_path().parent))
+        except Exception as e:
+            self._log(str(e), kind="err")
+
+    def _on_header_update(self) -> None:
+        self._open_advanced()
+        if self.update_info and not self.update_busy:
+            self._download_update()
+
+    def _set_update_status(self, text: str) -> None:
+        if self.update_status_label is not None:
+            try:
+                self.update_status_label.configure(text=text)
+            except Exception:
+                pass
+
+    def _set_update_button(self, text: str, disabled: bool = False) -> None:
+        if self.update_btn is not None:
+            try:
+                self.update_btn.configure(text=text, state="disabled" if disabled else "normal")
+            except Exception:
+                pass
+
+    def _on_update_click(self) -> None:
+        if self.update_busy:
+            return
+        if self.update_info:
+            self._download_update()
+        else:
+            self._check_update()
+
+    def _check_update(self, silent: bool = False) -> None:
+        if self.update_busy:
+            return
+        self.update_busy = True
+        if not silent:
+            self._set_update_status(self.tr("adv_update_checking"))
+            self._set_update_button(self.tr("adv_update_check"), disabled=True)
+
+        def worker():
+            try:
+                info = atualizacao.check_latest()
+                self.q.put(("update_checked", (info, silent)))
+            except Exception as e:
+                self.q.put(("update_error", (str(e), silent)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _download_update(self) -> None:
+        info = self.update_info
+        if not info or self.update_busy:
+            return
+        self.update_busy = True
+        version = str(info.get("version") or "")
+        self._set_update_status(self.tr("adv_update_downloading", version=version, pct=0))
+        self._set_update_button(self.tr("adv_update_download", version=version), disabled=True)
+        self._log(self.tr("log_update_downloading", version=version))
+        last = [-1]
+
+        def progress(pct: int) -> None:
+            if pct >= 100 or last[0] < 0 or pct - last[0] >= 2:
+                last[0] = pct
+                self.q.put(("update_progress", (version, pct)))
+
+        def worker():
+            try:
+                path = atualizacao.download(info, progress=progress)
+                self.q.put(("update_downloaded", str(path)))
+            except Exception as e:
+                self.q.put(("update_error", (str(e), False)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _start_update_installer(self, installer: Path) -> None:
+        """Fecha o Tunelito e deixa um ajudante rodar o instalador silencioso."""
+        try:
+            subprocess.Popen(
+                [sys.executable, "--apply-update", str(installer), str(os.getpid())],
+                creationflags=subprocess.DETACHED_PROCESS,
+                close_fds=True,
+            )
+        except Exception as e:
+            self.update_busy = False
+            self._set_update_status(self.tr("adv_update_error", error=e))
+            self._log(self.tr("log_update_error", error=e), kind="err")
+            return
+        self.quit_app()
 
     # ---------- VPN on/off ----------
     def _turn_on(self) -> None:
@@ -2858,6 +3011,7 @@ class App:
                     raise RuntimeError(self.tr("err_tunnel_not_ready", error=last_err))
                 self.q.put(("on", meta))
             except Exception as e:
+                diagnostico.log_exc(f"erro ao ligar o tunel: {e}")
                 self.q.put(("on_error", str(e)))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -2963,6 +3117,13 @@ class App:
         if self._closing:
             return
         now = time.time()
+        if (motor.RUNTIME_DIR / "quit.flag").exists():
+            try:
+                (motor.RUNTIME_DIR / "quit.flag").unlink()
+            except Exception:
+                pass
+            self.quit_app()
+            return
         try:
             while True:
                 kind, payload = self.q.get_nowait()
@@ -3081,6 +3242,42 @@ class App:
                 elif kind == "tray_exit":
                     self.quit_app()
                     return
+                elif kind == "update_checked":
+                    info, silent = payload
+                    self.update_busy = False
+                    ver = str(info.get("version") or "")
+                    if atualizacao.is_newer(ver, APP_VERSION):
+                        self.update_info = info
+                        self._set_update_status(self.tr("adv_update_available", version=ver))
+                        self._set_update_button(self.tr("adv_update_download", version=ver))
+                        self._log(self.tr("log_update_found", version=ver))
+                        self._draw_all()
+                    else:
+                        self.update_info = None
+                        self._set_update_status(self.tr("adv_update_latest", version=APP_VERSION))
+                        self._set_update_button(self.tr("adv_update_check"))
+                        if not silent:
+                            self._log(self.tr("log_update_latest", version=APP_VERSION))
+                        self._draw_all()
+                elif kind == "update_progress":
+                    version, pct = payload
+                    self._set_update_status(self.tr("adv_update_downloading", version=version, pct=pct))
+                elif kind == "update_downloaded":
+                    self.update_busy = False
+                    self._set_update_status(self.tr("adv_update_installing"))
+                    self._log(self.tr("log_update_installing"))
+                    self._start_update_installer(Path(payload))
+                    return
+                elif kind == "update_error":
+                    msg, silent = payload
+                    self.update_busy = False
+                    self._set_update_status(self.tr("adv_update_error", error=msg))
+                    if self.update_info:
+                        self._set_update_button(self.tr("adv_update_download", version=str(self.update_info.get("version") or "")))
+                    else:
+                        self._set_update_button(self.tr("adv_update_check"))
+                    if not silent:
+                        self._log(self.tr("log_update_error", error=msg), kind="err")
         except queue.Empty:
             pass
 
@@ -3135,6 +3332,10 @@ class App:
         if now - self._last_net_poll >= 3.0:
             self._last_net_poll = now
             self._poll_net_async()
+
+        if not self._update_auto_checked and now - self._start_time >= 4.0:
+            self._update_auto_checked = True
+            self._check_update(silent=True)
 
         self.root.after(300, self._tick)
 
@@ -3197,11 +3398,50 @@ class App:
             pass
 
 
+def _apply_update(argv: list[str]) -> int:
+    """Ajudante do botao Atualizar: espera o Tunelito fechar e roda o instalador."""
+    try:
+        idx = argv.index("--apply-update")
+        installer = Path(argv[idx + 1])
+        pid = int(argv[idx + 2])
+    except Exception:
+        return 2
+    if not installer.exists():
+        return 3
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if handle:
+            kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 30000)
+            kernel32.CloseHandle(ctypes.c_void_p(handle))
+    except Exception:
+        pass
+    time.sleep(1.5)
+    try:
+        subprocess.Popen(
+            [str(installer), "/SILENT", "/NORESTART"],
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return 1
+    return 0
+
+
 def main() -> None:
     elevate_if_needed()
     ensure_single_instance()
     set_app_user_model_id()
     motor.ensure_dirs()
+    try:
+        (motor.RUNTIME_DIR / "quit.flag").unlink()
+    except Exception:
+        pass
+    diagnostico.set_version(APP_VERSION)
+    threading.Thread(target=diagnostico.header, daemon=True).start()
     if preparo.needs_wizard():
         import wizard
         if not wizard.run_standalone():
@@ -3215,4 +3455,6 @@ if __name__ == "__main__":
     if "--watchdog" in sys.argv[1:]:
         import watchdog
         sys.exit(watchdog.main())
+    if "--apply-update" in sys.argv[1:]:
+        sys.exit(_apply_update(sys.argv))
     main()

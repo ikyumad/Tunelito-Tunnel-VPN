@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageTk
 
+import diagnostico
 import i18n
 import motor
 import preparo
@@ -513,8 +514,19 @@ class Wizard:
                 return
             self._connect_worker()
         except preparo.PrepError as e:
+            threading.Thread(
+                target=diagnostico.snapshot,
+                args=(f"assistente: falha no preparo ({e.code}): {e.message}",),
+                daemon=True,
+            ).start()
             self._post("error", e.message)
         except Exception as e:
+            diagnostico.log_exc(f"assistente: erro inesperado no preparo: {e}")
+            threading.Thread(
+                target=diagnostico.snapshot,
+                args=(f"assistente: erro inesperado no preparo: {e}",),
+                daemon=True,
+            ).start()
             self._post("error", str(e))
 
     def _run_checks(self) -> dict:
@@ -540,8 +552,20 @@ class Wizard:
                 preparo.ensure_proxy(self._progress, host, port)
             self._post("done", None)
         except preparo.PrepError as e:
+            if e.code != "connect":
+                threading.Thread(
+                    target=diagnostico.snapshot,
+                    args=(f"assistente: falha na conexao ({e.code}): {e.message}",),
+                    daemon=True,
+                ).start()
             self._post("error", e.message)
         except Exception as e:
+            diagnostico.log_exc(f"assistente: erro inesperado na conexao: {e}")
+            threading.Thread(
+                target=diagnostico.snapshot,
+                args=(f"assistente: erro inesperado na conexao: {e}",),
+                daemon=True,
+            ).start()
             self._post("error", str(e))
 
     def _recheck(self) -> None:

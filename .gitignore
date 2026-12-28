@@ -10,6 +10,7 @@ bin/
 # Dados de execução e locais
 logs/
 runtime/
+update/
 config/preferencias.json
 config/apps.json
 config/proton.conf
