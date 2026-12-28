@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -3060,19 +3060,26 @@ class App:
                 if mode == motor.MODE_WSL:
                     cmd.append("--check-proton")
                 self.watchdog_proc = subprocess.Popen(cmd, creationflags=motor.CREATE_NO_WINDOW)
-                deadline = time.time() + 18
+                t_spawn = time.time()
+                deadline = t_spawn + 30
                 ready = False
                 last_err = ""
                 while time.time() < deadline:
                     time.sleep(0.6)
-                    if self.watchdog_proc.poll() is not None:
-                        last_err = self.tr("err_watchdog_exited")
-                        break
                     st = motor.read_json(STATUS_FILE, {}) or {}
-                    if st.get("state") == "stopped":
+                    fresh = float(st.get("updated_at") or 0) >= t_spawn - 2
+                    if self.watchdog_proc.poll() is not None:
+                        rc = self.watchdog_proc.returncode
+                        if fresh and st.get("state") == "stopped" and st.get("message"):
+                            last_err = self.tr_watchdog(st.get("message") or "") or self.tr("err_tunnel_stopped")
+                        else:
+                            last_err = self.tr("err_watchdog_exited")
+                        diagnostico.log(f"watchdog encerrou durante a inicializacao (codigo {rc}); ultimo estado: {st.get('state') or '?'} / {st.get('message') or '-'}", "ERRO")
+                        break
+                    if fresh and st.get("state") == "stopped":
                         last_err = self.tr_watchdog(st.get("message") or "") or self.tr("err_tunnel_stopped")
                         break
-                    if st.get("state") == "running":
+                    if fresh and st.get("state") == "running":
                         okd, delay, err = motor.clash_delay(meta["clash_port"], meta["clash_secret"], meta["endpoint_tag"], motor.HEALTH_URL, 4000)
                         if okd:
                             ready = True
@@ -3080,6 +3087,7 @@ class App:
                         last_err = err
                 if not ready:
                     self._stop_watchdog()
+                    diagnostico.tunnel_snapshot(f"tunel nao ficou pronto: {last_err or 'sem detalhe'}")
                     raise RuntimeError(self.tr("err_tunnel_not_ready", error=last_err))
                 self.q.put(("on", meta))
             except Exception as e:

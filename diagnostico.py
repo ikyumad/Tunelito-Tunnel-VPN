@@ -176,11 +176,64 @@ def snapshot(reason: str) -> str:
         parts.append("--- windows: adaptadores e processos ---")
         parts.append(_ps(
             "Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex | Format-Table -AutoSize | Out-String -Width 200; "
-            "Get-Process Tunelito,tunelito-tunnel,ProtonVPN -ErrorAction SilentlyContinue | Select-Object Name,Id,Path | Format-Table -AutoSize | Out-String -Width 200"
+            "Get-Process Tunelito,tunelito-tunnel,ProtonVPN -ErrorAction SilentlyContinue | Select-Object Name,Id,Path | Format-Table -AutoSize | Out-String -Width 200; "
+            "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -ErrorAction SilentlyContinue | Select-Object ProxyEnable,ProxyServer,ProxyOverride | Format-List | Out-String"
         ))
         text = "\n".join(parts)
         log(text, "DIAG")
         return text
     except Exception:
         log("falha ao montar o diagnostico\n" + traceback.format_exc(), "ERRO")
+        return ""
+
+
+def _tail(path: Path, lines: int = 40) -> str:
+    try:
+        if not path.exists():
+            return "(nao existe)"
+        data = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(data[-lines:]) or "(vazio)"
+    except Exception as e:
+        return f"(erro: {e})"
+
+
+def tunnel_snapshot(reason: str) -> str:
+    """Retrato do tunel do Windows (watchdog, sing-box, adaptadores, rotas).
+
+    Chamado quando o tunel nao fica pronto (o watchdog encerrou ou o sing-box
+    nao subiu): junta o status.json, o log do watchdog, o final do log do
+    sing-box, adaptadores, rotas, processos, a porta da API de controle e o
+    proxy do Windows no log detalhado.
+    """
+    try:
+        parts: list[str] = []
+        parts.append(f"===== DIAGNOSTICO DO TUNEL (Windows): {reason} =====")
+        parts.append(f"data: {time.strftime('%Y-%m-%d %H:%M:%S')}  versao: {_VERSION or '?'}")
+        try:
+            parts.append(f"admin: {motor.is_admin()}")
+        except Exception:
+            pass
+        parts.append("--- runtime/status.json ---")
+        parts.append(_tail(motor.RUNTIME_DIR / "status.json", 60))
+        parts.append("--- runtime/sing-box.json ---")
+        parts.append(_tail(motor.RUNTIME_DIR / "sing-box.json", 200))
+        parts.append("--- logs/watchdog.log (ultimas 40 linhas) ---")
+        parts.append(_tail(motor.LOGS_DIR / "watchdog.log", 40))
+        parts.append("--- logs/sing-box.log (ultimas 60 linhas) ---")
+        parts.append(_tail(motor.LOGS_DIR / "sing-box.log", 60))
+        parts.append("--- windows: adaptadores, rotas, ips, processos, porta 19090 e proxy ---")
+        parts.append(_ps(
+            "Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex,LinkSpeed | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Sort-Object RouteMetric,InterfaceMetric | Select-Object -First 25 DestinationPrefix,NextHop,InterfaceAlias,RouteMetric,InterfaceMetric | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceAlias,IPAddress,PrefixLength | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-Process Tunelito,tunelito-tunnel,sing-box -ErrorAction SilentlyContinue | Select-Object Name,Id,Path | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-NetTCPConnection -LocalPort 19090 -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,State,OwningProcess | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' -ErrorAction SilentlyContinue | Select-Object ProxyEnable,ProxyServer,ProxyOverride | Format-List | Out-String",
+            timeout=40,
+        ))
+        text = "\n".join(parts)
+        log(text, "DIAG")
+        return text
+    except Exception:
+        log("falha ao montar o diagnostico do tunel\n" + traceback.format_exc(), "ERRO")
         return ""

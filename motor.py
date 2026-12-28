@@ -54,6 +54,14 @@ WSL_TAG = "via-wsl"
 WSL_SOCKS_HOST = "127.0.0.1"
 WSL_SOCKS_PORT = 10808
 TUN_ADDRESS = "172.19.0.1/30"
+_TUN_ADDRESS_CANDIDATES = (
+    "172.19.0.1/30",
+    "172.20.0.1/30",
+    "172.21.0.1/30",
+    "172.22.0.1/30",
+    "10.250.0.1/30",
+    "10.251.0.1/30",
+)
 CLASH_PORT = 19090
 HEALTH_URL = "https://api.ipify.org"
 CREATE_NO_WINDOW = 0x08000000
@@ -271,6 +279,32 @@ def _process_name_variants(exes: list[str]) -> list[str]:
     return out
 
 
+def pick_tun_address(*cidrs: str | None) -> str:
+    """Escolhe o endereco do TUN (CapySplitTun) sem conflitar com outras redes.
+
+    O endereco padrao e 172.19.0.1/30, mas a rede do WSL2 (vEthernet (WSL))
+    muda a cada boot e pode cair em 172.19.0.0/20 (o mesmo IP 172.19.0.1 do
+    host); nesse caso o sing-box nao consegue configurar o TUN. Escolhe o
+    primeiro candidato que nao sobrepoe a LAN nem a rede do WSL.
+    """
+    nets = []
+    for c in cidrs:
+        if not c:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(str(c), strict=False))
+        except Exception:
+            pass
+    for cand in _TUN_ADDRESS_CANDIDATES:
+        try:
+            net = ipaddress.ip_interface(cand).network
+        except Exception:
+            continue
+        if not any(net.overlaps(n) for n in nets):
+            return cand
+    return TUN_ADDRESS
+
+
 def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_port: int = CLASH_PORT) -> tuple[dict, dict]:
     physical = net.get("physical")
     if not physical:
@@ -291,6 +325,7 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
         "255.255.255.255/32",
         f"{wg['server_ip']}/32",
     ]
+    tun_address = pick_tun_address(lan_cidr, net.get("wsl_subnet"))
     peer = {
         "address": wg["server_ip"],
         "port": wg["server_port"],
@@ -328,7 +363,7 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
                 "type": "tun",
                 "tag": "tun-in",
                 "interface_name": TUN_NAME,
-                "address": [TUN_ADDRESS],
+                "address": [tun_address],
                 "mtu": 1500,
                 "auto_route": True,
                 "strict_route": False,
@@ -396,6 +431,7 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
     ]
     if net.get("wsl_subnet"):
         exclude.append(net["wsl_subnet"])
+    tun_address = pick_tun_address(lan_cidr, net.get("wsl_subnet"))
     config = {
         "log": {
             "level": "info",
@@ -424,7 +460,7 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
                 "type": "tun",
                 "tag": "tun-in",
                 "interface_name": TUN_NAME,
-                "address": [TUN_ADDRESS],
+                "address": [tun_address],
                 "mtu": 1500,
                 "auto_route": True,
                 "strict_route": False,
@@ -562,11 +598,18 @@ def check_singbox_config(config_path: Path) -> tuple[bool, str]:
     return proc.returncode == 0, out
 
 
+# A API de controle do sing-box e local (127.0.0.1). Se o Windows tiver um
+# proxy configurado (Internet Settings), o urllib mandaria ate esse pedido
+# pelo proxy (o "<local>" do Windows nao isenta 127.0.0.1) e o watchdog nunca
+# veria o tunel pronto. Este opener ignora proxy, ambiente e registro.
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def clash_request(port: int, secret: str, path: str, timeout: float = 6.0) -> tuple[int, bytes]:
     url = f"http://127.0.0.1:{port}{path}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {secret}"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()

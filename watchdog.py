@@ -172,9 +172,10 @@ def main(argv: list[str] | None = None) -> int:
     message = ""
     state = "running"
     ready = False
-    ready_deadline = time.time() + 12.0
+    ready_deadline = time.time() + 20.0
     last_check = 0.0
     last_proton_check = 0.0
+    last_ready_err = ""
 
     try:
         while True:
@@ -199,30 +200,39 @@ def main(argv: list[str] | None = None) -> int:
                 message = "Tempo máximo de sessão atingido. Desligamento automático (fail-open)."
                 log(message)
                 break
-            if args.check_proton and now - last_proton_check >= 2.0:
-                last_proton_check = now
-                if motor.proton_adapter_up():
-                    state = "stopped"
-                    message = "O app Proton VPN do Windows foi conectado. Desligando a ferramenta (fail-open)."
-                    log(message)
-                    break
 
             if not ready:
+                # Antes de pronto so testa a API local (rapido); a checagem do
+                # app Proton do Windows (PowerShell) fica para depois de pronto
+                # para nao atrasar a inicializacao.
                 try:
                     code, _ = motor.clash_request(args.clash_port, args.clash_secret, "/proxies", timeout=2.0)
                     if code == 200:
                         ready = True
                         log("API de controle do sing-box respondeu; túnel pronto.")
                         write_status("running", "Túnel ativo.", 0, proc.pid)
-                except Exception:
-                    pass
-                if not ready and now > ready_deadline:
+                    else:
+                        last_ready_err = f"HTTP {code}"
+                except Exception as e:
+                    last_ready_err = str(e)
+                if not ready:
+                    if proc.poll() is not None:
+                        continue
+                    if now > ready_deadline:
+                        state = "stopped"
+                        message = "O túnel não iniciou a tempo. Fail-open aplicado."
+                        log(f"{message} (último erro da API de controle: {last_ready_err or 'sem resposta'})")
+                        break
+                    time.sleep(0.5)
+                    continue
+
+            if args.check_proton and now - last_proton_check >= 5.0:
+                last_proton_check = now
+                if motor.proton_adapter_up():
                     state = "stopped"
-                    message = "O túnel não iniciou a tempo. Fail-open aplicado."
+                    message = "O app Proton VPN do Windows foi conectado. Desligando a ferramenta (fail-open)."
                     log(message)
                     break
-                time.sleep(0.5)
-                continue
 
             if now - last_check >= args.interval:
                 last_check = now
