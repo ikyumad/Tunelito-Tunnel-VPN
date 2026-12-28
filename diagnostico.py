@@ -221,6 +221,32 @@ def tunnel_snapshot(reason: str) -> str:
         parts.append(_tail(motor.LOGS_DIR / "watchdog.log", 40))
         parts.append("--- logs/sing-box.log (ultimas 60 linhas) ---")
         parts.append(_tail(motor.LOGS_DIR / "sing-box.log", 60))
+        parts.append("--- rede: gateway, interface fisica e endpoints WireGuard ---")
+        try:
+            net = motor.get_network_info()
+            gw = net.get("gateway") or {}
+            phys = net.get("physical") or {}
+            parts.append(
+                "gateway: {} (virtual={}, metrica={}, ip={}, index={})".format(
+                    gw.get("alias") or "-",
+                    gw.get("virtual"),
+                    gw.get("metric"),
+                    gw.get("ip") or "-",
+                    gw.get("index"),
+                )
+            )
+            parts.append(
+                "fisica: {} (ip={}, lan={}) | wsl_subnet={}".format(
+                    phys.get("alias") or "-",
+                    phys.get("ip") or "-",
+                    net.get("lan_cidr") or "-",
+                    net.get("wsl_subnet") or "-",
+                )
+            )
+        except Exception as e:
+            parts.append(f"(erro ao detectar a rede: {e})")
+        parts.append("--- wg show all endpoints ---")
+        parts.append(motor.wireguard_endpoints_text() or "(wg.exe ausente ou sem endpoints)")
         parts.append("--- windows: adaptadores, rotas, ips, processos, porta 19090 e proxy ---")
         parts.append(_ps(
             "Get-NetAdapter -IncludeHidden | Select-Object Name,InterfaceDescription,Status,ifIndex,LinkSpeed | Format-Table -AutoSize | Out-String -Width 220; "

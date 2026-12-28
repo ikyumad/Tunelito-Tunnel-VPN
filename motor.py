@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -106,23 +107,35 @@ def run_ps_json(script: str, timeout: int = 30):
     return json.loads(out)
 
 
+def _is_excluded_iface(alias: str) -> bool:
+    low = (alias or "").strip().lower()
+    if not low:
+        return True
+    if low in (TUN_NAME.lower(), "protun", "loopback pseudo-interface 1"):
+        return True
+    return low.startswith("loopback")
+
+
 def get_network_info() -> dict:
     script = r"""
-$routes = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
-  Where-Object { $_.NextHop -ne '0.0.0.0' }
+$routes = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue
 $list = @()
 foreach ($r in $routes) {
-  $a = Get-NetAdapter -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue
+  $a = Get-NetAdapter -IncludeHidden -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue
+  if (-not $a) { $a = Get-NetAdapter -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue }
   $ip = Get-NetIPAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
   $dns = Get-DnsClientServerAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+  $rm = if ($null -eq $r.RouteMetric) { 0 } else { [int]$r.RouteMetric }
+  $im = if ($null -eq $r.InterfaceMetric) { 0 } else { [int]$r.InterfaceMetric }
   $list += [pscustomobject]@{
     alias = $r.InterfaceAlias
     index = $r.InterfaceIndex
     nextHop = $r.NextHop
-    routeMetric = [int]$r.RouteMetric
-    ifMetric = [int]$r.InterfaceMetric
+    routeMetric = $rm
+    ifMetric = $im
     virtual = [bool]($a.Virtual)
+    description = "$($a.InterfaceDescription)"
     status = "$($a.Status)"
     ip = "$($ip.IPAddress)"
     prefix = [int]$ip.PrefixLength
@@ -146,22 +159,69 @@ if ($wip) {
     routes = data.get("routes") or []
     if isinstance(routes, dict):
         routes = [routes]
+    clean_routes = []
+    for r in routes:
+        if not isinstance(r, dict):
+            continue
+        r = dict(r)
+        for key in ("routeMetric", "ifMetric", "index", "prefix"):
+            try:
+                r[key] = int(r.get(key) or 0)
+            except (TypeError, ValueError):
+                r[key] = 0
+        if not isinstance(r.get("dns"), list):
+            r["dns"] = [r["dns"]] if r.get("dns") else []
+        r["alias"] = (r.get("alias") or "").strip()
+        r["virtual"] = bool(r.get("virtual"))
+        r["description"] = str(r.get("description") or "")
+        r["status"] = str(r.get("status") or "")
+        r["ip"] = str(r.get("ip") or "")
+        r["nextHop"] = str(r.get("nextHop") or "")
+        clean_routes.append(r)
+    routes = clean_routes
     physical = None
     candidates = []
     for r in routes:
-        alias = (r.get("alias") or "").strip()
-        if not alias or alias in ("ProTUN", TUN_NAME, "Loopback Pseudo-Interface 1"):
+        if _is_excluded_iface(r["alias"]):
             continue
-        if r.get("virtual"):
+        if r["virtual"]:
             continue
-        if (r.get("status") or "").lower() != "up":
+        desc = r["description"].lower()
+        if "wireguard" in desc or "wintun" in desc:
             continue
-        if not r.get("ip"):
+        if r["status"].lower() != "up":
+            continue
+        if not r["ip"]:
             continue
         candidates.append(r)
-    candidates.sort(key=lambda r: (r.get("routeMetric", 0) + r.get("ifMetric", 0), r.get("index", 0)))
+    candidates.sort(key=lambda r: (r["routeMetric"] + r["ifMetric"], r["index"]))
     if candidates:
         physical = candidates[0]
+    gateway = None
+    gw_candidates = []
+    for r in routes:
+        if _is_excluded_iface(r["alias"]):
+            continue
+        if r["status"].lower() != "up":
+            continue
+        gw_candidates.append(r)
+    gw_candidates.sort(key=lambda r: (r["routeMetric"] + r["ifMetric"], r["index"]))
+    if gw_candidates:
+        g = gw_candidates[0]
+        gateway = {
+            "alias": g["alias"],
+            "index": g["index"],
+            "ip": g["ip"],
+            "prefix": g["prefix"],
+            "virtual": g["virtual"],
+            "description": g["description"],
+            "metric": g["routeMetric"] + g["ifMetric"],
+            "routeMetric": g["routeMetric"],
+            "ifMetric": g["ifMetric"],
+            "nextHop": g["nextHop"],
+            "status": g["status"],
+            "dns": g["dns"],
+        }
     lan_cidr = None
     if physical and physical.get("ip") and physical.get("prefix"):
         try:
@@ -182,6 +242,7 @@ if ($wip) {
             wsl_subnet = None
     return {
         "physical": physical,
+        "gateway": gateway,
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "proton_connected": bool(data.get("protonConnected")),
@@ -302,6 +363,148 @@ def pick_tun_address(*cidrs: str | None) -> str:
     return TUN_ADDRESS
 
 
+DIRECT_PHYSICAL_TAG = "direct-physical"
+
+
+def _wg_exe() -> Path | None:
+    candidates = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "WireGuard" / "wg.exe",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "WireGuard" / "wg.exe",
+    ]
+    for p in candidates:
+        try:
+            if p.exists():
+                return p
+        except Exception:
+            pass
+    try:
+        found = shutil.which("wg.exe") or shutil.which("wg")
+    except Exception:
+        found = None
+    return Path(found) if found else None
+
+
+def parse_wg_endpoints(text: str) -> list[str]:
+    """Extrai os IPv4 dos endpoints da saida de `wg show all endpoints`."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in (text or "").splitlines():
+        for token in line.replace("\t", " ").split():
+            host = token.strip().strip(",;")
+            if not host or host.startswith("["):
+                continue
+            if host.count(":") == 1:
+                host = host.split(":", 1)[0]
+            elif host.count(":") > 1:
+                continue
+            try:
+                ip = str(ipaddress.IPv4Address(host))
+            except Exception:
+                continue
+            if ip == "0.0.0.0" or ip.startswith("127."):
+                continue
+            if ip not in seen:
+                seen.add(ip)
+                out.append(ip)
+    return out
+
+
+def _run_wg_endpoints() -> tuple[bool, str]:
+    exe = _wg_exe()
+    if not exe:
+        return False, ""
+    try:
+        proc = subprocess.run(
+            [str(exe), "show", "all", "endpoints"],
+            capture_output=True,
+            timeout=8,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception as e:
+        return False, f"(erro ao executar wg.exe: {e})"
+    out = (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()
+    return proc.returncode == 0, out
+
+
+def wireguard_endpoints_text() -> str:
+    """Saida bruta de `wg.exe show all endpoints` (para o log de diagnostico)."""
+    return _run_wg_endpoints()[1]
+
+
+def wireguard_endpoints() -> list[str]:
+    """IPs dos endpoints WireGuard ativos (best-effort; [] se wg.exe nao existir)."""
+    ok, out = _run_wg_endpoints()
+    return parse_wg_endpoints(out) if ok else []
+
+
+def _gateway_is_virtual(gw: dict) -> bool:
+    if gw.get("virtual"):
+        return True
+    desc = str(gw.get("description") or "").lower()
+    return "wireguard" in desc or "wintun" in desc
+
+
+def gateway_interface(net: dict) -> str | None:
+    """Interface do gateway quando a rota padrao e de um adaptador virtual (outra VPN).
+
+    Sem outra VPN full-tunnel o gateway e a propria interface fisica e o
+    comportamento antigo e mantido. Com outra VPN full-tunnel (ex.: WireGuard
+    corporativo) o gateway e o adaptador virtual dela: o direct precisa sair
+    por esse adaptador para nao cair no kill-switch da outra VPN.
+    """
+    gw = net.get("gateway")
+    if not isinstance(gw, dict):
+        return None
+    alias = (gw.get("alias") or "").strip()
+    if not alias:
+        return None
+    phys = net.get("physical")
+    phys_alias = (phys.get("alias") or "").strip() if isinstance(phys, dict) else ""
+    if phys_alias and alias.lower() == phys_alias.lower():
+        return None
+    if not _gateway_is_virtual(gw):
+        return None
+    return alias
+
+
+def _resolve_wg_endpoints(net: dict) -> list[str]:
+    if "wg_endpoints" in net:
+        raw = net.get("wg_endpoints")
+        if isinstance(raw, str):
+            return parse_wg_endpoints(raw)
+        return parse_wg_endpoints("\n".join(str(x) for x in (raw or [])))
+    return wireguard_endpoints()
+
+
+def _direct_outbounds_and_rules(net: dict, physical_alias: str, selected_rule: dict) -> tuple[list[dict], list[dict], dict]:
+    gw_alias = gateway_interface(net)
+    endpoints: list[str] = []
+    outbounds: list[dict] = []
+    rules: list[dict] = []
+    if gw_alias:
+        endpoints = _resolve_wg_endpoints(net)
+        outbounds.append({"type": "direct", "tag": "direct", "bind_interface": gw_alias})
+        outbounds.append({"type": "direct", "tag": DIRECT_PHYSICAL_TAG, "bind_interface": physical_alias})
+        if endpoints:
+            rules.append({
+                "ip_cidr": [f"{ip}/32" for ip in endpoints],
+                "action": "route",
+                "outbound": DIRECT_PHYSICAL_TAG,
+            })
+        rules.append({"ip_is_private": True, "action": "route", "outbound": "direct"})
+        rules.append(selected_rule)
+    else:
+        outbounds.append({"type": "direct", "tag": "direct", "bind_interface": physical_alias})
+        rules.append({"ip_is_private": True, "action": "route", "outbound": "direct"})
+        rules.append(selected_rule)
+    info = {
+        "gateway_interface": gw_alias,
+        "direct_interface": gw_alias or physical_alias,
+        "wireguard_endpoints": endpoints,
+    }
+    return outbounds, rules, info
+
+
 def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_port: int = CLASH_PORT) -> tuple[dict, dict]:
     physical = net.get("physical")
     if not physical:
@@ -332,6 +535,9 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
     }
     if wg.get("preshared_key"):
         peer["pre_shared_key"] = wg["preshared_key"]
+    direct_outbounds, route_rules, direct_info = _direct_outbounds_and_rules(
+        net, iface_name, {"process_name": names, "action": "route", "outbound": WG_TAG}
+    )
     config = {
         "log": {
             "level": "info",
@@ -379,16 +585,11 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
                 "peers": [peer],
             }
         ],
-        "outbounds": [
-            {"type": "direct", "tag": "direct", "bind_interface": iface_name},
-        ],
+        "outbounds": direct_outbounds,
         "route": {
             "auto_detect_interface": False,
             "default_domain_resolver": "dns-local",
-            "rules": [
-                {"ip_is_private": True, "action": "route", "outbound": "direct"},
-                {"process_name": names, "action": "route", "outbound": WG_TAG},
-            ],
+            "rules": route_rules,
             "final": "direct",
         },
     }
@@ -398,6 +599,10 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
         "endpoint_tag": WG_TAG,
         "physical_interface": iface_name,
         "physical_ip": physical.get("ip"),
+        "gateway": net.get("gateway"),
+        "gateway_interface": direct_info["gateway_interface"],
+        "direct_interface": direct_info["direct_interface"],
+        "wireguard_endpoints": direct_info["wireguard_endpoints"],
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "tunnel_dns": tunnel_dns,
@@ -429,6 +634,9 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
     if net.get("wsl_subnet"):
         exclude.append(net["wsl_subnet"])
     tun_address = pick_tun_address(lan_cidr, net.get("wsl_subnet"))
+    direct_outbounds, route_rules, direct_info = _direct_outbounds_and_rules(
+        net, iface_name, {"process_name": names, "action": "route", "outbound": WSL_TAG}
+    )
     config = {
         "log": {
             "level": "info",
@@ -474,15 +682,11 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
                 "server_port": int(socks_port),
                 "version": "5",
             },
-            {"type": "direct", "tag": "direct", "bind_interface": iface_name},
-        ],
+        ] + direct_outbounds,
         "route": {
             "auto_detect_interface": False,
             "default_domain_resolver": "dns-local",
-            "rules": [
-                {"ip_is_private": True, "action": "route", "outbound": "direct"},
-                {"process_name": names, "action": "route", "outbound": WSL_TAG},
-            ],
+            "rules": route_rules,
             "final": "direct",
         },
     }
@@ -493,6 +697,10 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
         "endpoint_tag": WSL_TAG,
         "physical_interface": iface_name,
         "physical_ip": physical.get("ip"),
+        "gateway": net.get("gateway"),
+        "gateway_interface": direct_info["gateway_interface"],
+        "direct_interface": direct_info["direct_interface"],
+        "wireguard_endpoints": direct_info["wireguard_endpoints"],
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "socks_host": socks_host,

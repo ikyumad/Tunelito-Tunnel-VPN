@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -3034,6 +3034,20 @@ class App:
                     config, meta = motor.build_singbox_config_wsl(selected_exes, net, socks_host, socks_port)
                 else:
                     config, meta = motor.build_singbox_config(wg, selected_exes, net)
+                gw = net.get("gateway") or {}
+                eps = meta.get("wireguard_endpoints") or []
+                diagnostico.log(
+                    "rede: fisica={} | gateway={} (virtual={}, metrica={}, ip={}) | direct={} | endpoints WireGuard={}".format(
+                        meta.get("physical_interface") or "-",
+                        gw.get("alias") or "-",
+                        gw.get("virtual"),
+                        gw.get("metric"),
+                        gw.get("ip") or "-",
+                        meta.get("direct_interface") or meta.get("physical_interface") or "-",
+                        ", ".join(eps) if eps else "(nenhum)",
+                    ),
+                    "INFO",
+                )
                 motor.write_json(RUNTIME_CONFIG, config)
                 motor.write_json(RUNTIME_META, meta)
                 ok, out = motor.check_singbox_config(RUNTIME_CONFIG)
