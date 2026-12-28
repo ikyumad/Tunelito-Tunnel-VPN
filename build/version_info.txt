@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 4, 0),
-    prodvers=(1, 0, 4, 0),
+    filevers=(1, 0, 5, 0),
+    prodvers=(1, 0, 5, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,12 +14,12 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Tunelito'),
         StringStruct('FileDescription', 'Tunelito'),
-        StringStruct('FileVersion', '1.0.4.0'),
+        StringStruct('FileVersion', '1.0.5.0'),
         StringStruct('InternalName', 'Tunelito'),
         StringStruct('LegalCopyright', 'Copyright (C) 2026 Tunelito contributors. Licenciado sob GPL-3.0.'),
         StringStruct('OriginalFilename', 'Tunelito.exe'),
         StringStruct('ProductName', 'Tunelito'),
-        StringStruct('ProductVersion', '1.0.4.0'),
+        StringStruct('ProductVersion', '1.0.5.0'),
         StringStruct('Comments', 'Proton VPN somente nos aplicativos marcados.')
       ])
     ]),

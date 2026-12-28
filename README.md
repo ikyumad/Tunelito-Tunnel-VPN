@@ -3,7 +3,7 @@
 [![Licença: GPL-3.0](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue.svg)](LICENSE)
 [![Windows 11](https://img.shields.io/badge/Windows-11%20x64-0078D6?logo=windows&logoColor=white)](#o-que-voc%C3%AA-precisa)
 ![Idiomas](https://img.shields.io/badge/idiomas-20-orange)
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.4-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.5-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
 
 **Português (Brasil)** · [English](#english)
 
@@ -55,11 +55,11 @@ flowchart LR
 
 ### 1. Baixe o instalador
 
-Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.4.exe`**.
+Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.5.exe`**.
 
 ### 2. Execute o instalador
 
-Dê dois cliques em `Tunelito-Setup-1.0.4.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
+Dê dois cliques em `Tunelito-Setup-1.0.5.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
 
 O instalador cria:
 - o atalho **Tunelito** na Área de Trabalho e no Menu Iniciar;
@@ -147,7 +147,7 @@ Ao abrir uma [issue](https://github.com/ikyumad/Tunelito-Tunnel-VPN/issues) no G
 - **Modo WSL2 Proton (grátis, padrão)**: o CLI oficial do Proton VPN roda no WSL2 (Ubuntu) e conecta com a sua conta. O `sing-box` (embutido no Tunelito como `tunelito-tunnel.exe`) cria um proxy SOCKS5 local preso à interface do túnel do Proton (`proton0`). No Windows, outro `sing-box` cria um adaptador TUN (`CapySplitTun`) com regras por **nome do processo** (`process_name`): os apps marcados vão para o proxy SOCKS; os demais saem direto pela interface física (Ethernet/Wi-Fi). O DNS também é separado por aplicativo.
 - **Modo WireGuard .conf (Plus)**: usa um arquivo `.conf` WireGuard baixado da sua conta Proton VPN (plano pago) diretamente no `sing-box` do Windows, sem WSL.
 - **Watchdog fail-open**: roda no mesmo executável (`Tunelito.exe --watchdog`), inicia o `sing-box` dentro de um *Job Object* do Windows (`KILL_ON_JOB_CLOSE`) e testa a saúde do túnel a cada 5 segundos. Se o túnel falhar 3 vezes seguidas, o processo do sing-box fechar, a janela fechar ou o Windows reiniciar, o TUN é removido e as rotas normais voltam.
-- **MTU do túnel**: quando o WSL sobe com o app Proton VPN do Windows conectado, o `eth0` do WSL herda o MTU 1420 do ProTUN; o Tunelito limita o `proton0` a 1340 para os pacotes do WireGuard caberem no caminho (um script do NetworkManager e o `run_proxy.sh` fazem o mesmo).
+- **MTU do túnel**: o `eth0` do WSL pode herdar um MTU menor do Windows (1420 com o app Proton VPN do Windows conectado, 1280 com Tailscale/VPN no Windows). O Tunelito ajusta o `proton0` para `eth0 - 80` (no máximo 1340, no mínimo 1000) para os pacotes do WireGuard caberem no caminho; um script do NetworkManager, o `run_proxy.sh` e o `ajustar_mtu.py` fazem o mesmo.
 - **Login sem diálogos do keyring**: o CLI do Proton é chamado com `PROTON_LOADER_OVERRIDES=keyring=json` e `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring`, então a sessão fica em arquivos JSON e o gnome-keyring não abre janelas de senha.
 - **Interface**: Tk + Pillow (cantos arredondados com supersampling 4×, animações suaves), bandeja via `Shell_NotifyIcon`, instância única, tema claro/escuro, 20 idiomas em `locales/*.json`.
 - **Gerenciador de Tarefas**: tudo aparece como **Tunelito** (`Tunelito.exe` da janela, `Tunelito.exe --watchdog` e `tunelito-tunnel.exe`, que é o sing-box renomeado com os metadados e o ícone do Tunelito).
@@ -168,7 +168,7 @@ Requisitos: Windows 11 x64, Python 3.11+ (testado com 3.13), Pillow, PyInstaller
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # gera dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.4.exe
+python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.5.exe
 ```
 
 O build baixa o release oficial do **sing-box 1.14.11** (com verificação de SHA-256) e o **rcedit**, renomeia o sing-box para `tunelito-tunnel.exe` e aplica o ícone/metadados do Tunelito. O `Tunelito.exe` é gerado com PyInstaller (`--onedir --windowed`), com o arquivo de versão `build/version_info.txt` e o ícone `assets/icon.ico`.
@@ -266,9 +266,9 @@ flowchart LR
 
 ### How to install (step by step)
 
-**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.4.exe`**.
+**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.5.exe`**.
 
-**2. Run the installer.** Double-click `Tunelito-Setup-1.0.4.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
+**2. Run the installer.** Double-click `Tunelito-Setup-1.0.5.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
 
 **3. Open Tunelito.** Click the **Tunelito** shortcut. On first run the **setup wizard** opens and does the heavy lifting, with no terminal:
 
@@ -341,7 +341,7 @@ When you open an [issue](https://github.com/ikyumad/Tunelito-Tunnel-VPN/issues) 
 - **WSL2 Proton mode (free, default)**: the official Proton VPN CLI runs in WSL2 (Ubuntu) and connects with your account. `sing-box` (bundled as `tunelito-tunnel.exe`) creates a local SOCKS5 proxy bound to the Proton tunnel interface (`proton0`). On Windows, another `sing-box` creates a TUN adapter (`CapySplitTun`) with **process-name** rules (`process_name`): selected apps go to the SOCKS proxy; everything else leaves directly through the physical interface (Ethernet/Wi-Fi). DNS is also split per application.
 - **WireGuard .conf mode (Plus)**: uses a WireGuard `.conf` file downloaded from your Proton VPN account (paid plan) directly in the Windows `sing-box`, without WSL.
 - **Fail-open watchdog**: runs in the same executable (`Tunelito.exe --watchdog`), starts `sing-box` inside a Windows *Job Object* (`KILL_ON_JOB_CLOSE`) and health-checks the tunnel every 5 seconds. If the tunnel fails 3 times in a row, the sing-box process exits, the window closes or Windows restarts, the TUN is removed and the normal routes come back.
-- **Tunnel MTU**: when WSL boots while the Windows Proton VPN app is connected, WSL's `eth0` inherits the ProTUN MTU of 1420; Tunelito caps `proton0` at 1340 so the WireGuard packets fit the path (a NetworkManager dispatcher script and `run_proxy.sh` do the same).
+- **Tunnel MTU**: WSL's `eth0` can inherit a lower MTU from Windows (1420 with the Windows Proton VPN app connected, 1280 with Tailscale/VPN on Windows). Tunelito sets `proton0` to `eth0 - 80` (at most 1340, at least 1000) so the WireGuard packets fit the path; a NetworkManager dispatcher script, `run_proxy.sh` and `ajustar_mtu.py` do the same.
 - **Sign-in without keyring dialogs**: the Proton CLI is called with `PROTON_LOADER_OVERRIDES=keyring=json` and `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring`, so the session is stored in JSON files and gnome-keyring never pops up password dialogs.
 - **Interface**: Tk + Pillow (rounded corners with 4× supersampling, smooth animations), tray via `Shell_NotifyIcon`, single instance, light/dark theme, 20 languages in `locales/*.json`.
 - **Task Manager**: everything shows up as **Tunelito** (`Tunelito.exe` for the window, `Tunelito.exe --watchdog` and `tunelito-tunnel.exe`, which is sing-box renamed with Tunelito's metadata and icon).
@@ -362,7 +362,7 @@ Requirements: Windows 11 x64, Python 3.11+ (tested with 3.13), Pillow, PyInstall
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # builds dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.4.exe
+python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.5.exe
 ```
 
 The build downloads the official **sing-box 1.14.11** release (with SHA-256 verification) and **rcedit**, renames sing-box to `tunelito-tunnel.exe` and applies Tunelito's icon/metadata. `Tunelito.exe` is built with PyInstaller (`--onedir --windowed`), with the version file `build/version_info.txt` and the icon `assets/icon.ico`.

@@ -572,24 +572,23 @@ def _wait_iface(seconds: float) -> bool:
 def _fix_tunnel_mtu() -> None:
     """Ajusta o MTU do tunel do Proton para caber no caminho do WSL (eth0).
 
-    Quando o WSL sobe com o app Proton VPN do Windows conectado, o eth0 herda o
-    MTU do ProTUN (1420). O WireGuard do Proton cria o proton0 tambem com 1420
-    e cada pacote encapsulado fica com 1420 + 60 = 1480 bytes, acima do limite
-    do caminho: os pacotes grandes (handshake TLS, paginas) somem e o proxy
-    SOCKS "nao responde" (timeout / SSL UNEXPECTED_EOF). Limitar o proton0 a
-    1340 deixa o pacote externo em 1400, que passa tanto pelo eth0 de 1420
-    quanto pelo de 1500.
+    O WireGuard do Proton encapsula cada pacote do tunel num pacote externo
+    com mais 60 bytes (IPv4) ou 80 bytes (IPv6). O eth0 do WSL pode herdar um
+    MTU menor que 1500 do Windows: 1420 com o app Proton VPN do Windows
+    conectado e 1280 com Tailscale (ou outro VPN) ligado no Windows. Se o
+    proton0 ficar com MTU igual ou maior que o eth0, os pacotes grandes
+    (handshake TLS, paginas) nao cabem no caminho e o proxy SOCKS "nao
+    responde" (timeout / SSL UNEXPECTED_EOF). O script ajustar_mtu.py le o
+    MTU do eth0, limita o proton0 a eth0 - 80 (no maximo 1340, no minimo
+    1000; o WireGuard aceita MTU abaixo de 1280) e corrige o run_proxy.sh e o
+    dispatcher do NetworkManager instalados por versoes antigas, que travavam
+    o minimo em 1280.
     """
-    iface = _tunnel_iface()
-    if not iface or not re.match(r"^[A-Za-z0-9_.-]+$", iface):
-        return
-    rc, out = wsl_run("cat /sys/class/net/eth0/mtu", timeout=15)
     try:
-        eth = int(out.strip().splitlines()[-1])
+        script = stage_script("ajustar_mtu.py")
+        wsl_run(f"timeout 20 python3 '{win_to_wsl_path(script)}'", timeout=30, root=True)
     except Exception:
-        eth = 1500
-    mtu = max(1280, min(1340, eth - 80))
-    wsl_run(f"ip link set dev {iface} mtu {mtu}", timeout=20, root=True)
+        pass
 
 
 def _connect_diag() -> str:
@@ -807,6 +806,10 @@ def _proxy_active() -> bool:
 
 def _restart_proxy() -> None:
     wsl_run(f"systemctl restart {PROXY_SERVICE}", timeout=30, root=True)
+    # O run_proxy.sh de versoes antigas trava o MTU do tunel em 1280 ao subir;
+    # espera o servico iniciar e reaplica o MTU certo (eth0 - 80).
+    time.sleep(1.5)
+    _fix_tunnel_mtu()
 
 
 def ensure_proxy(progress, host: str, port: int) -> str:
@@ -825,6 +828,9 @@ def ensure_proxy(progress, host: str, port: int) -> str:
             "O serviço do proxy SOCKS (proton-socks) não está ativo no WSL. Clique em Tentar de novo; "
             f"se continuar, use o assistente. Detalhe: {out[:300] or 'sem resposta'}",
         )
+    # Garante o MTU do tunel depois que o proxy subiu (o run_proxy.sh pode ter
+    # rodado antes da correcao dos scripts).
+    _fix_tunnel_mtu()
     last = ""
     deadline = time.time() + 20
     while time.time() < deadline:

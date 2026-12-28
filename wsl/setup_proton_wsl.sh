@@ -110,14 +110,16 @@ if [ -z "$IFACE" ]; then
   echo "Tunel do Proton VPN nao esta ativo (interface proton*/tun*/wg* ausente)." >&2
   exit 1
 fi
-# MTU do tunel: o eth0 do WSL pode estar com 1420 (quando o WSL sobe com o app
-# Proton VPN do Windows conectado). O WireGuard do Proton cria o proton0 com
-# 1420 e os pacotes encapsulados (1480) passam do limite do caminho; limitar a
-# 1340 deixa o pacote externo em 1400 e o tunel volta a passar TLS/paginas.
+# MTU do tunel: o eth0 do WSL pode herdar um MTU menor do Windows (1420 com o
+# app Proton VPN do Windows conectado, 1280 com Tailscale/VPN no Windows). O
+# WireGuard do Proton encapsula cada pacote com mais 60/80 bytes; se o proton0
+# ficar com MTU igual ou maior que o eth0, os pacotes grandes (TLS, paginas)
+# nao cabem no caminho. MTU = eth0 - 80, no maximo 1340 e no minimo 1000 (o
+# WireGuard aceita MTU abaixo de 1280).
 ETH_MTU="$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500)"
 MTU=$((ETH_MTU - 80))
 [ "$MTU" -gt 1340 ] && MTU=1340
-[ "$MTU" -lt 1280 ] && MTU=1280
+[ "$MTU" -lt 1000 ] && MTU=1000
 ip link set dev "$IFACE" mtu "$MTU" 2>/dev/null || true
 cat > /opt/proton-socks/sing-box.json <<JSON
 {
@@ -162,7 +164,7 @@ case "$ACTION" in up|vpn-up) ;; *) exit 0 ;; esac
 ETH_MTU="$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500)"
 MTU=$((ETH_MTU - 80))
 [ "$MTU" -gt 1340 ] && MTU=1340
-[ "$MTU" -lt 1280 ] && MTU=1280
+[ "$MTU" -lt 1000 ] && MTU=1000
 ip link set dev "$IFACE" mtu "$MTU" 2>/dev/null || true
 exit 0
 EOF

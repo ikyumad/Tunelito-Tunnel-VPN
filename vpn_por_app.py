@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -769,6 +769,7 @@ class App:
         self._lang_cv: tk.Canvas | None = None
         self._lang_rows: dict = {}
         self._lang_hover: str | None = None
+        self._lang_toggle_pending = False
         self._lang_btn_rect = (0, 0, 0, 0)
         self._lang_fonts: dict = {}
         self._flag_cache: dict = {}
@@ -2355,6 +2356,7 @@ class App:
         self.lang_popup = None
         self._lang_cv = None
         self._lang_hover = None
+        self._lang_toggle_pending = False
         if pop is not None:
             try:
                 pop.grab_release()
@@ -2365,6 +2367,72 @@ class App:
                     pop.destroy()
             except Exception:
                 pass
+
+    @staticmethod
+    def _point_in_rect(px: int, py: int, rect) -> bool:
+        if not rect:
+            return False
+        x, y, w, h = rect
+        return x <= px <= x + w and y <= py <= y + h
+
+    def _lang_btn_screen_rect(self):
+        """Retangulo do botao "Idioma" em coordenadas de tela (x, y, w, h)."""
+        bx, by, bw, bh = self._lang_btn_rect
+        if bw <= 0 or bh <= 0:
+            return None
+        try:
+            return (self.root.winfo_rootx() + bx, self.root.winfo_rooty() + by, bw, bh)
+        except Exception:
+            return None
+
+    def _on_lang_focus_out(self, event=None) -> None:
+        """Fecha o popup quando o foco sai dele (clique em outro lugar).
+
+        Excecoes: clique no proprio botao "Idioma" (o popup fecha no release
+        do botao; se fechasse aqui, o release do botao reabriria o popup) e
+        clique dentro do popup (quem trata e o _on_lang_click do canvas).
+        """
+        pop = self.lang_popup
+        if pop is None:
+            return
+        try:
+            px, py = self.root.winfo_pointerxy()
+        except Exception:
+            px, py = -1, -1
+        if self._point_in_rect(px, py, self._lang_btn_screen_rect()):
+            return
+        try:
+            rect = (pop.winfo_rootx(), pop.winfo_rooty(), pop.winfo_width(), pop.winfo_height())
+        except Exception:
+            rect = None
+        if self._point_in_rect(px, py, rect):
+            return
+        self._close_lang_popup()
+
+    def _on_lang_popup_press(self, event) -> None:
+        """Clique fora do popup com o grab ativo (inclusive no botao Idioma).
+
+        Com o grab do popup, cliques fora dele chegam aqui com
+        event.widget == popup e as coordenadas de tela em x_root/y_root.
+        Clique no botao "Idioma" fecha no release (se fechasse no press, o
+        release do botao reabriria o popup).
+        """
+        if event.widget is not self.lang_popup:
+            return
+        if self._point_in_rect(event.x_root, event.y_root, self._lang_btn_screen_rect()):
+            self._lang_toggle_pending = True
+            return
+        self._close_lang_popup()
+
+    def _on_lang_popup_release(self, event) -> None:
+        if event.widget is not self.lang_popup:
+            return
+        pending = self._lang_toggle_pending
+        self._lang_toggle_pending = False
+        if pending and not self._point_in_rect(event.x_root, event.y_root, self._lang_btn_screen_rect()):
+            # Arrastou o mouse para fora do botao antes de soltar: mantem aberto.
+            return
+        self._close_lang_popup()
 
     def _open_lang_popup(self) -> None:
         if self.lang_popup is not None and self.lang_popup.winfo_exists():
@@ -2394,13 +2462,17 @@ class App:
         cv.pack(fill="both", expand=True)
         self.lang_popup = pop
         self._lang_cv = cv
+        self._lang_toggle_pending = False
         self._draw_lang_popup()
         pop.bind("<Escape>", lambda e: self._close_lang_popup())
         cv.bind("<Button-1>", self._on_lang_click)
         cv.bind("<Motion>", self._on_lang_motion)
-        pop.bind("<FocusOut>", lambda e: self._close_lang_popup())
+        pop.bind("<FocusOut>", self._on_lang_focus_out)
+        pop.bind("<ButtonPress-1>", self._on_lang_popup_press)
+        pop.bind("<ButtonRelease-1>", self._on_lang_popup_release)
         pop.focus_force()
         try:
+            pop.update_idletasks()
             pop.grab_set()
         except Exception:
             pass
