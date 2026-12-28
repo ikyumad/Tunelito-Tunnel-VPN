@@ -455,6 +455,7 @@ class Wizard:
         try:
             self.action_btn.configure(state="disabled" if busy else "normal")
             self.signin_btn.configure(state="disabled" if busy else "normal")
+            self.totp_btn.configure(state="disabled" if busy else "normal")
         except Exception:
             pass
         if not busy:
@@ -486,14 +487,20 @@ class Wizard:
         try:
             self._post("checks_update", self._run_checks())
             if not preparo.wsl_installed():
-                ok, out = preparo.install_wsl(self._progress)
-                if not ok:
+                status, out = preparo.install_wsl(self._progress)
+                if status == "reboot":
                     self._post("reboot", out)
+                    return
+                if status != "ok":
+                    self._post("error", out or "wsl")
                     return
                 self._post("checks_update", self._run_checks())
             if not preparo.distro_exists():
-                ok, out = preparo.install_ubuntu(self._progress)
-                if not ok:
+                status, out = preparo.install_ubuntu(self._progress)
+                if status == "reboot":
+                    self._post("reboot", out)
+                    return
+                if status != "ok":
                     self._post("error", out or "ubuntu")
                     return
                 self._post("checks_update", self._run_checks())
@@ -581,7 +588,7 @@ class Wizard:
                 if kind == "password_required":
                     session.send(password)
                 elif kind == "totp_required":
-                    self._post("signin_totp", None)
+                    self._post("signin_totp", ev)
                     code = self.reply_q.get()
                     session.send(code)
                 elif kind == "verification_required":
@@ -600,13 +607,37 @@ class Wizard:
             session.close()
             self._session = None
 
+    def _show_signin_btn(self) -> None:
+        """Linha de botoes do login no estado inicial: so o botao Entrar do formulario."""
+        try:
+            self.totp_btn.pack_forget()
+            self.totp_label.grid_remove()
+            self.totp_entry.grid_remove()
+            self.signin_btn.pack_forget()
+            self.signin_btn.pack(side="left")
+        except Exception:
+            pass
+
+    def _show_totp_btn(self) -> None:
+        """Troca o botao Entrar do formulario pelo botao que envia o codigo 2FA."""
+        try:
+            self.signin_btn.pack_forget()
+            self.totp_btn.pack_forget()
+            self.totp_btn.pack(side="left")
+        except Exception:
+            pass
+
     def _submit_totp(self) -> None:
         code = self.totp_entry.get().strip()
         if not code:
+            self.signin_msg.configure(text=self.tr("wiz_signin_2fa_empty"))
+            self.totp_entry.focus_set()
             return
+        self.signin_msg.configure(text="")
         self.totp_label.grid_remove()
         self.totp_entry.grid_remove()
         self.totp_btn.pack_forget()
+        self.totp_btn.configure(state="disabled")
         self.reply_q.put(code)
 
     def _open_verify_url(self) -> None:
@@ -704,15 +735,21 @@ class Wizard:
                     self.progress_label.configure(text=self.tr("wiz_action_hint"))
         elif kind == "need_signin":
             self._set_busy(False)
+            self._show_signin_btn()
+            self.signin_msg.configure(text="")
             self.action_btn.configure(text=self.tr("wiz_action_all"))
             self.progress_label.configure(text=self.tr("wiz_signin_hint"))
             self.signin_frame.pack(fill="x", padx=28, pady=(8, 4), before=self.action_btn.master)
             self.email_entry.focus_set()
         elif kind == "signin_totp":
+            retry = bool(isinstance(payload, dict) and payload.get("retry"))
             self.progress_label.configure(text=self.tr("wiz_signin_2fa"))
             self.totp_label.grid(row=2, column=0, sticky="w", pady=2)
             self.totp_entry.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=2)
-            self.totp_btn.pack(in_=self.signin_row, side="left", padx=(8, 0))
+            self.totp_entry.delete(0, "end")
+            self._show_totp_btn()
+            self.totp_btn.configure(state="normal")
+            self.signin_msg.configure(text=self.tr("wiz_signin_2fa_bad") if retry else "")
             self.totp_entry.focus_set()
         elif kind == "signin_verify":
             self._verify_url = str(payload or "")
@@ -728,6 +765,7 @@ class Wizard:
             threading.Thread(target=self._connect_worker, daemon=True).start()
         elif kind == "signin_error":
             self._set_busy(False)
+            self._show_signin_btn()
             msg = str(payload or "")
             if msg == "authentication_failed":
                 text = self.tr("wiz_signin_bad")

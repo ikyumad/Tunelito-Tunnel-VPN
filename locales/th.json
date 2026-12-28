@@ -210,6 +210,7 @@
   "wiz_signin_verified": "ฉันยืนยันแล้ว",
   "wiz_signin_bad": "อีเมลหรือรหัสผ่านไม่ถูกต้อง ตรวจสอบแล้วลองอีกครั้ง",
   "wiz_signin_2fa_bad": "รหัสไม่ถูกต้อง ลองอีกครั้ง",
+  "wiz_signin_2fa_empty": "ป้อนรหัสยืนยันสองขั้นตอน",
   "wiz_signin_ok": "เข้าสู่ระบบสำเร็จ",
   "wiz_connecting": "กำลังเชื่อมต่อ Proton VPN..."
 }

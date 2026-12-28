@@ -210,6 +210,7 @@
   "wiz_signin_verified": "我已验证",
   "wiz_signin_bad": "邮箱或密码错误。请检查后重试。",
   "wiz_signin_2fa_bad": "验证码无效。请重试。",
+  "wiz_signin_2fa_empty": "请输入两步验证码。",
   "wiz_signin_ok": "登录成功。",
   "wiz_connecting": "正在连接 Proton VPN..."
 }

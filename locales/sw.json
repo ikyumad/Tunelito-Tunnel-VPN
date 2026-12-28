@@ -210,6 +210,7 @@
   "wiz_signin_verified": "Nimethibitisha",
   "wiz_signin_bad": "Barua pepe au nenosiri si sahihi. Angalia na ujaribu tena.",
   "wiz_signin_2fa_bad": "Msimbo si sahihi. Jaribu tena.",
+  "wiz_signin_2fa_empty": "Weka msimbo wa uthibitishaji wa hatua mbili.",
   "wiz_signin_ok": "Umeingia kwa mafanikio.",
   "wiz_connecting": "Inaunganisha Proton VPN..."
 }

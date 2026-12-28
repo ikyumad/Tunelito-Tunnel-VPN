@@ -26,7 +26,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -2237,7 +2237,8 @@ class App:
             return self.tr("err_cli")
         if code == "connect":
             if "proton0" in msg:
-                return self.tr("err_connect_iface")
+                base = self.tr("err_connect_iface")
+                return f"{base}{self.tr('err_login_detail', detail=detail)}" if detail else base
             return self.tr("err_connect", detail=detail or self.tr("err_no_response"))
         if code == "proxy":
             if "não está ativo" in msg:

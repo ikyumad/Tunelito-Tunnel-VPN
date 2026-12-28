@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -215,38 +216,121 @@ def run_setup(progress) -> None:
     raise PrepError("setup", "Não foi possível concluir o preparo do Ubuntu.")
 
 
-def install_wsl(progress) -> tuple[bool, str]:
+# Mensagens do instalador do WSL/DISM quando o Windows precisa ser reiniciado
+# para concluir (ex.: "Êxito na operação requisitada. As alterações só terão
+# efeito depois que o sistema for reiniciado."). Nesse caso o assistente mostra
+# a tela de reiniciar em vez de "Algo deu errado".
+REBOOT_MARKERS = (
+    "alterações só terão efeito depois que o sistema for reiniciado",
+    "alteracoes so terao efeito depois que o sistema for reiniciado",
+    "changes will not be effective until the system is rebooted",
+    "the requested operation is successful",
+    "êxito na operação requisitada",
+    "exito na operacao requisitada",
+    "a restart is required",
+    "restart is required",
+    "reboot is required",
+    "a reboot is required",
+    "must be restarted",
+    "precisa ser reiniciado",
+    "é necessário reiniciar",
+    "e necessario reiniciar",
+    "depois que o sistema for reiniciado",
+    "after the system is rebooted",
+    "restart your computer",
+    "reinicie o computador",
+    "reinicie o seu computador",
+    "restart the computer",
+    "reiniciar o computador",
+)
+
+
+def needs_reboot(out: str) -> bool:
+    """True quando a saida do instalador do WSL pede para reiniciar o Windows."""
+    low = (out or "").lower()
+    return any(m in low for m in REBOOT_MARKERS)
+
+
+def _run_install(args: list[str], timeout: float) -> tuple[int, str]:
+    """Roda um comando do instalador do WSL fechando janelas de boas-vindas.
+
+    Em algumas versoes do WSL o instalador abre uma janela "Welcome to Windows
+    Subsystem for Linux"/Ubuntu; ela e fechada enquanto o comando roda e logo
+    depois que ele termina (so as janelas que apareceram durante a instalacao).
+    """
+    before = motor.wsl_welcome_windows()
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            creationflags=motor.CREATE_NO_WINDOW,
+        )
+    except FileNotFoundError:
+        return 127, "comando wsl não encontrado"
+    except Exception as e:
+        return 1, str(e)
+    chunks: list[bytes] = []
+
+    def _reader() -> None:
+        try:
+            if proc.stdout is not None:
+                chunks.append(proc.stdout.read())
+        except Exception:
+            pass
+
+    reader = threading.Thread(target=_reader, daemon=True)
+    reader.start()
+    deadline = time.time() + timeout
+    timed_out = False
+    while proc.poll() is None:
+        motor.close_wsl_welcome_windows(before)
+        if time.time() > deadline:
+            timed_out = True
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            break
+        time.sleep(1.5)
+    reader.join(timeout=5)
+    motor.close_wsl_welcome_windows(before)
+    # Algumas versoes abrem a janela de boas-vindas alguns segundos depois que
+    # o comando termina; fecha tambem nesse intervalo.
+    for _ in range(4):
+        time.sleep(1.0)
+        motor.close_wsl_welcome_windows(before)
+    out = _decode_wsl(b"".join(chunks))
+    if timed_out:
+        return 124, out
+    rc = proc.returncode if proc.returncode is not None else 1
+    return rc, out
+
+
+def install_wsl(progress) -> tuple[str, str]:
+    """Instala o WSL2. Retorna ("ok" | "reboot" | "error", saida)."""
     progress("Instalando o WSL2... isso pode levar alguns minutos.")
-    try:
-        proc = subprocess.run(
-            ["wsl", "--install", "--no-distribution"],
-            capture_output=True,
-            timeout=900,
-            creationflags=motor.CREATE_NO_WINDOW,
-        )
-        out = _decode_wsl(proc.stdout + proc.stderr)
-    except subprocess.TimeoutExpired:
-        return False, "tempo esgotado ao instalar o WSL2"
-    except Exception as e:
-        return False, str(e)
-    return wsl_installed(), out
+    rc, out = _run_install(["wsl", "--install", "--no-distribution"], timeout=900)
+    if rc == 124:
+        return "error", "tempo esgotado ao instalar o WSL2"
+    if needs_reboot(out):
+        return "reboot", out
+    if wsl_installed():
+        return "ok", out
+    return "error", out or f"código {rc}"
 
 
-def install_ubuntu(progress) -> tuple[bool, str]:
+def install_ubuntu(progress) -> tuple[str, str]:
+    """Instala o Ubuntu no WSL. Retorna ("ok" | "reboot" | "error", saida)."""
     progress("Baixando e instalando o Ubuntu... isso pode levar alguns minutos.")
-    try:
-        proc = subprocess.run(
-            ["wsl", "--install", "-d", WSL_DISTRO, "--no-launch"],
-            capture_output=True,
-            timeout=1800,
-            creationflags=motor.CREATE_NO_WINDOW,
-        )
-        out = _decode_wsl(proc.stdout + proc.stderr)
-    except subprocess.TimeoutExpired:
-        return False, "tempo esgotado ao instalar o Ubuntu"
-    except Exception as e:
-        return False, str(e)
-    return distro_exists(), out
+    rc, out = _run_install(["wsl", "--install", "-d", WSL_DISTRO, "--no-launch"], timeout=1800)
+    if rc == 124:
+        return "error", "tempo esgotado ao instalar o Ubuntu"
+    if distro_exists():
+        return "ok", out
+    if needs_reboot(out):
+        return "reboot", out
+    return "error", out or f"código {rc}"
 
 
 class SigninSession:
@@ -410,12 +494,68 @@ def _parse_connect(out: str) -> dict:
     return info
 
 
+def _is_tunnel_name(name: str) -> bool:
+    low = (name or "").lower()
+    if not low:
+        return False
+    if "killswitch" in low or "ipv6leak" in low or "ksintrf" in low:
+        return False
+    return low.startswith(("proton", "tun", "wg")) or "proton" in low or "pvpn" in low
+
+
+def _list_ifaces() -> list[tuple[str, bool]]:
+    """Interfaces de rede do WSL como (nome, up).
+
+    O comando e simples de proposito: o wsl.exe passa o comando por um shell
+    externo que expande $ e aspas, entao nada de grep/awk com $ aqui.
+    """
+    rc, out = wsl_run("ip -o link show", timeout=20)
+    ifaces: list[tuple[str, bool]] = []
+    if rc == 0 and out:
+        for line in out.splitlines():
+            m = re.match(r"^\d+:\s+([^:@\s]+)(?:@\S+)?:\s+<([^>]*)>", line)
+            if m:
+                ifaces.append((m.group(1), "UP" in m.group(2).split(",")))
+        if ifaces:
+            return ifaces
+    rc, out = wsl_run("ls /sys/class/net", timeout=20)
+    if rc == 0:
+        for name in out.split():
+            ifaces.append((name, True))
+    return ifaces
+
+
+def _tunnel_iface() -> str:
+    """Nome da interface do tunel do Proton no WSL (proton0/tun*/wg*), ou ""."""
+    for name, up in _list_ifaces():
+        if _is_tunnel_name(name) and up:
+            return name
+    return ""
+
+
 def _proton_iface_up() -> bool:
-    rc, out = wsl_run(
-        "ip -o link show up | grep -E '^[0-9]+: (proton|tun|wg)' | grep -v -E 'killswitch|ipv6leak|ksintrf' | head -1",
-        timeout=20,
-    )
-    return rc == 0 and bool(out.strip())
+    return bool(_tunnel_iface())
+
+
+def _bring_tunnel_up() -> bool:
+    """Se a interface do tunel existe mas esta down, tenta levanta-la."""
+    for name, up in _list_ifaces():
+        if _is_tunnel_name(name) and not up and re.match(r"^[A-Za-z0-9_.-]+$", name):
+            wsl_run(f"ip link set dev {name} up", timeout=20, root=True)
+            time.sleep(1.0)
+            return _proton_iface_up()
+    return False
+
+
+def _wait_iface(seconds: float) -> bool:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if _proton_iface_up():
+            return True
+        time.sleep(1.0)
+    if _proton_iface_up():
+        return True
+    return _bring_tunnel_up()
 
 
 def _fix_tunnel_mtu() -> None:
@@ -429,16 +569,29 @@ def _fix_tunnel_mtu() -> None:
     1340 deixa o pacote externo em 1400, que passa tanto pelo eth0 de 1420
     quanto pelo de 1500.
     """
-    wsl_run(
-        "IFACE=$(ip -o link show up | awk -F': ' '{print $2}' | grep -E '^(proton|tun|wg)' "
-        "| grep -v -E 'killswitch|ipv6leak|ksintrf' | head -1); "
-        "[ -n \"$IFACE\" ] || exit 0; "
-        "ETH=$(cat /sys/class/net/eth0/mtu 2>/dev/null || echo 1500); "
-        "MTU=$((ETH - 80)); [ \"$MTU\" -gt 1340 ] && MTU=1340; [ \"$MTU\" -lt 1280 ] && MTU=1280; "
-        "ip link set dev \"$IFACE\" mtu \"$MTU\" 2>/dev/null || true",
-        timeout=20,
-        root=True,
-    )
+    iface = _tunnel_iface()
+    if not iface or not re.match(r"^[A-Za-z0-9_.-]+$", iface):
+        return
+    rc, out = wsl_run("cat /sys/class/net/eth0/mtu", timeout=15)
+    try:
+        eth = int(out.strip().splitlines()[-1])
+    except Exception:
+        eth = 1500
+    mtu = max(1280, min(1340, eth - 80))
+    wsl_run(f"ip link set dev {iface} mtu {mtu}", timeout=20, root=True)
+
+
+def _connect_diag() -> str:
+    """Resumo de interfaces e status do CLI para a mensagem de erro."""
+    parts = []
+    ifaces = _list_ifaces()
+    if ifaces:
+        parts.append("interfaces: " + ", ".join(n if up else f"{n}(down)" for n, up in ifaces))
+    rc, out = wsl_run(_proton("status"), timeout=30)
+    st = " ".join(out.split())
+    if st:
+        parts.append("status: " + st[:160])
+    return "; ".join(parts)[:400]
 
 
 def _server_preferred(server_line: str) -> bool:
@@ -484,14 +637,27 @@ def _check_logged_in() -> None:
 def _connect_proton(progress) -> dict:
     progress("Conectando o Proton VPN no WSL (pode levar alguns segundos)...")
     out = ""
-    rc = 1
+    info: dict = {}
+    last = ""
     for attempt in range(4):
         rc, out = wsl_run(_proton("connect"), timeout=150)
         low = out.lower()
         if any(k in low for k in ("sign in", "signin", "not logged", "unauthorized", "authentication", "login")):
             raise _login_error(out)
         if rc == 0 and "Connected to" in out:
-            break
+            info = _parse_connect(out)
+            if _wait_iface(30):
+                break
+            # O CLI disse que conectou mas a interface nao apareceu: desconecta
+            # e tenta de novo (as vezes o NetworkManager demora ou falha a
+            # primeira ativacao do WireGuard).
+            last = "interface"
+            progress("O Proton VPN conectou, mas a interface do túnel não apareceu; tentando de novo...")
+            wsl_run(_proton("disconnect"), timeout=30)
+            time.sleep(2.0)
+            info = {}
+        else:
+            last = "connect"
         if attempt == 0:
             time.sleep(3.0)
         elif attempt == 1:
@@ -507,24 +673,15 @@ def _connect_proton(progress) -> dict:
             time.sleep(3.0)
             ensure_wsl(progress)
             time.sleep(3.0)
-    if "Connected to" not in out:
-        raise PrepError(
-            "connect",
-            "Não foi possível conectar o Proton VPN dentro do WSL. Clique em Tentar de novo; se continuar, "
-            f"use o assistente (protonvpn status). Detalhe: {out[:300] or 'sem resposta'}",
-        )
-    info = _parse_connect(out)
-    deadline = time.time() + 25
-    while time.time() < deadline:
-        if _proton_iface_up():
-            break
-        time.sleep(1.0)
-    if not _proton_iface_up():
-        raise PrepError(
-            "connect",
-            "O Proton VPN disse que conectou, mas a interface do túnel (proton0) não apareceu no WSL. "
-            "Clique em Tentar de novo.",
-        )
+    if not info or not _proton_iface_up():
+        diag = _connect_diag()
+        if last == "interface":
+            msg = ("O Proton VPN disse que conectou, mas a interface do túnel (proton0) não apareceu no WSL. "
+                   "Clique em Tentar de novo.")
+        else:
+            msg = ("Não foi possível conectar o Proton VPN dentro do WSL. Clique em Tentar de novo; se continuar, "
+                   "use o assistente (protonvpn status).")
+        raise PrepError("connect", f"{msg} Detalhe: {diag or out[:300] or 'sem resposta'}")
     _fix_tunnel_mtu()
     # Preferencia por servidores nos EUA/Canada/Reino Unido/Australia: no plano
     # Free o CLI nao aceita --country, entao se o servidor escolhido ficar fora
@@ -535,24 +692,20 @@ def _connect_proton(progress) -> dict:
         wsl_run(_proton("disconnect"), timeout=30)
         time.sleep(1.5)
         rc2, out2 = wsl_run(_proton("connect"), timeout=150)
-        if rc2 == 0 and "Connected to" in out2:
+        if rc2 == 0 and "Connected to" in out2 and _wait_iface(30):
             info2 = _parse_connect(out2)
             if info2.get("server_line"):
                 info = info2
-            deadline = time.time() + 25
-            while time.time() < deadline and not _proton_iface_up():
-                time.sleep(1.0)
             _fix_tunnel_mtu()
         else:
             # A tentativa extra falhou: restaura a conexao com o servidor free.
+            wsl_run(_proton("disconnect"), timeout=30)
+            time.sleep(1.5)
             rc3, out3 = wsl_run(_proton("connect"), timeout=150)
-            if rc3 == 0 and "Connected to" in out3:
+            if rc3 == 0 and "Connected to" in out3 and _wait_iface(30):
                 info3 = _parse_connect(out3)
                 if info3.get("server_line"):
                     info = info3
-                deadline = time.time() + 25
-                while time.time() < deadline and not _proton_iface_up():
-                    time.sleep(1.0)
                 _fix_tunnel_mtu()
             else:
                 raise PrepError(

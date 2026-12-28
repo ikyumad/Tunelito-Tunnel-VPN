@@ -210,6 +210,7 @@
   "wiz_signin_verified": "확인했습니다",
   "wiz_signin_bad": "이메일 또는 비밀번호가 올바르지 않습니다. 확인 후 다시 시도하세요.",
   "wiz_signin_2fa_bad": "코드가 올바르지 않습니다. 다시 시도하세요.",
+  "wiz_signin_2fa_empty": "2단계 인증 코드를 입력하세요.",
   "wiz_signin_ok": "로그인되었습니다.",
   "wiz_connecting": "Proton VPN 연결 중..."
 }

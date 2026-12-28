@@ -210,6 +210,7 @@
   "wiz_signin_verified": "আমি যাচাই করেছি",
   "wiz_signin_bad": "ইমেল বা পাসওয়ার্ড ভুল। যাচাই করে আবার চেষ্টা করুন।",
   "wiz_signin_2fa_bad": "কোডটি অবৈধ। আবার চেষ্টা করুন।",
+  "wiz_signin_2fa_empty": "দুই ধাপের যাচাইকরণ কোড লিখুন।",
   "wiz_signin_ok": "সফলভাবে সাইন ইন হয়েছে।",
   "wiz_connecting": "Proton VPN সংযুক্ত হচ্ছে..."
 }

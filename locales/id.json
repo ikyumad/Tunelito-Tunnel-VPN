@@ -210,6 +210,7 @@
   "wiz_signin_verified": "Sudah saya verifikasi",
   "wiz_signin_bad": "Email atau kata sandi salah. Periksa dan coba lagi.",
   "wiz_signin_2fa_bad": "Kode tidak valid. Coba lagi.",
+  "wiz_signin_2fa_empty": "Masukkan kode verifikasi dua langkah.",
   "wiz_signin_ok": "Berhasil masuk.",
   "wiz_connecting": "Menghubungkan Proton VPN..."
 }

@@ -210,6 +210,7 @@
   "wiz_signin_verified": "میں نے تصدیق کر لی",
   "wiz_signin_bad": "ای میل یا پاس ورڈ غلط ہے۔ جانچیں اور دوبارہ کوشش کریں۔",
   "wiz_signin_2fa_bad": "کوڈ غلط ہے۔ دوبارہ کوشش کریں۔",
+  "wiz_signin_2fa_empty": "دو مرحلہ تصدیقی کوڈ درج کریں۔",
   "wiz_signin_ok": "سائن ان کامیاب رہا۔",
   "wiz_connecting": "Proton VPN کنیکٹ ہو رہا ہے..."
 }

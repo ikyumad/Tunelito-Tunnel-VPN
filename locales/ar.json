@@ -210,6 +210,7 @@
   "wiz_signin_verified": "لقد تحققت",
   "wiz_signin_bad": "البريد أو كلمة المرور غير صحيحة. تحقق وحاول مجددًا.",
   "wiz_signin_2fa_bad": "رمز غير صالح. حاول مجددًا.",
+  "wiz_signin_2fa_empty": "أدخل رمز التحقق بخطوتين.",
   "wiz_signin_ok": "تم تسجيل الدخول بنجاح.",
   "wiz_connecting": "جارٍ توصيل Proton VPN..."
 }

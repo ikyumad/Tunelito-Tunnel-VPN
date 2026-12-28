@@ -209,6 +209,7 @@
   "wiz_signin_verified": "Já verifiquei",
   "wiz_signin_bad": "E-mail ou senha incorretos. Confira e tente de novo.",
   "wiz_signin_2fa_bad": "Código inválido. Tente de novo.",
+  "wiz_signin_2fa_empty": "Digite o código de verificação em duas etapas.",
   "wiz_signin_ok": "Login realizado com sucesso.",
   "wiz_connecting": "Conectando o Proton VPN...",
   "wiz_btn_check_again": "Verificar de novo"

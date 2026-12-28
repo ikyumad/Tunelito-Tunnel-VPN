@@ -210,6 +210,7 @@
   "wiz_signin_verified": "Ich habe bestätigt",
   "wiz_signin_bad": "E-Mail oder Passwort ist falsch. Prüfe deine Eingaben und versuche es erneut.",
   "wiz_signin_2fa_bad": "Ungültiger Code. Versuche es erneut.",
+  "wiz_signin_2fa_empty": "Gib den Code für die zweistufige Bestätigung ein.",
   "wiz_signin_ok": "Anmeldung erfolgreich.",
   "wiz_connecting": "Proton VPN wird verbunden..."
 }

@@ -210,6 +210,7 @@
   "wiz_signin_verified": "Doğruladım",
   "wiz_signin_bad": "E-posta veya parola yanlış. Kontrol edip tekrar deneyin.",
   "wiz_signin_2fa_bad": "Kod geçersiz. Tekrar deneyin.",
+  "wiz_signin_2fa_empty": "İki adımlı doğrulama kodunu girin.",
   "wiz_signin_ok": "Giriş başarılı.",
   "wiz_connecting": "Proton VPN bağlanıyor..."
 }

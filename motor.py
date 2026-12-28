@@ -692,6 +692,139 @@ $apps.Values | ConvertTo-Json -Depth 3
     return apps
 
 
+# ---------- janelas de boas-vindas do WSL/Ubuntu ----------
+# Em algumas versoes do WSL o instalador (`wsl --install`) abre uma janela
+# "Welcome to Windows Subsystem for Linux"/Ubuntu. O assistente fecha essas
+# janelas (so as que apareceram durante a instalacao) para nao interromper o
+# usuario.
+_WSL_WINDOW_HINTS = (
+    "windows subsystem for linux",
+    "subsistema do windows para linux",
+    "wsl.exe",
+    "ubuntu",
+    "bem-vindo",
+    "welcome to",
+)
+_WSL_WINDOW_SKIP_PROCS = (
+    "tunelito",
+    "explorer",
+    "chrome",
+    "msedge",
+    "firefox",
+    "brave",
+    "opera",
+    "iexplore",
+    "python",
+    "code",
+    "powershell",
+    "pwsh",
+    "cmd",
+    "notepad",
+    "winword",
+    "excel",
+    "powerpnt",
+    "teams",
+    "slack",
+    "discord",
+    "spotify",
+    "steam",
+    "capy",
+)
+
+
+def _window_proc_name(pid: int) -> str:
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_bool, ctypes.c_ulong]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+        kernel32.QueryFullProcessImageNameW.restype = ctypes.c_bool
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = kernel32.OpenProcess(0x1000, False, int(pid))
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return os.path.basename(buf.value).lower()
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        pass
+    return ""
+
+
+def wsl_welcome_windows() -> set[int]:
+    """Handles das janelas visiveis que parecem ser de boas-vindas do WSL/Ubuntu."""
+    try:
+        user32 = ctypes.windll.user32
+    except Exception:
+        return set()
+    found: set[int] = set()
+    own = os.getpid()
+    EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    user32.IsWindowVisible.restype = ctypes.c_bool
+    user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+    user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+    user32.EnumWindows.argtypes = [EnumProc, ctypes.c_void_p]
+    user32.EnumWindows.restype = ctypes.c_bool
+
+    def _cb(hwnd, _lparam):
+        try:
+            if not hwnd or not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip().lower()
+            if not title or not any(h in title for h in _WSL_WINDOW_HINTS):
+                return True
+            pid = ctypes.c_ulong(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == own:
+                return True
+            proc = _window_proc_name(pid.value)
+            if proc and any(proc.startswith(s) for s in _WSL_WINDOW_SKIP_PROCS):
+                return True
+            found.add(int(hwnd))
+        except Exception:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(EnumProc(_cb), 0)
+    except Exception:
+        pass
+    return found
+
+
+def close_wsl_welcome_windows(known: set[int] | None = None) -> int:
+    """Fecha janelas de boas-vindas do WSL/Ubuntu que apareceram depois de `known`."""
+    known = known or set()
+    closed = 0
+    try:
+        user32 = ctypes.windll.user32
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        user32.PostMessageW.restype = ctypes.c_bool
+    except Exception:
+        return 0
+    for hwnd in wsl_welcome_windows() - known:
+        try:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            closed += 1
+        except Exception:
+            pass
+    return closed
+
+
 def write_json(path: Path, data) -> None:
     ensure_dirs()
     tmp = path.with_suffix(path.suffix + ".tmp")
