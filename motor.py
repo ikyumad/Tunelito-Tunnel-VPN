@@ -136,12 +136,9 @@ $tun = $false
 $ta = Get-NetAdapter -Name 'CapySplitTun' -ErrorAction SilentlyContinue
 if ($ta -and "$($ta.Status)" -eq 'Up') { $tun = $true }
 $wsl = $null
-$wa = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'vEthernet (WSL*' -or $_.InterfaceDescription -like '*WSL*' } | Select-Object -First 1
-if ($wa) {
-  $wip = Get-NetIPAddress -InterfaceIndex $wa.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
-  if ($wip) {
-    $wsl = [pscustomobject]@{ alias = $wa.Name; index = $wa.ifIndex; ip = "$($wip.IPAddress)"; prefix = [int]$wip.PrefixLength; status = "$($wa.Status)" }
-  }
+$wip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -like 'vEthernet (WSL*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
+if ($wip) {
+  $wsl = [pscustomobject]@{ alias = $wip.InterfaceAlias; index = $wip.InterfaceIndex; ip = "$($wip.IPAddress)"; prefix = [int]$wip.PrefixLength; status = 'Up' }
 }
 [pscustomobject]@{ routes = $list; protonConnected = $proton; tunPresent = $tun; wsl = $wsl } | ConvertTo-Json -Depth 5
 """

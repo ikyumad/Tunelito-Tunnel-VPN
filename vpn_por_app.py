@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -3025,6 +3025,12 @@ class App:
                 if net.get("proton_connected"):
                     raise RuntimeError(self.tr("err_proton_connected_during"))
                 if mode == motor.MODE_WSL:
+                    # A rede do WSL precisa ficar fora das rotas do TUN do
+                    # Windows; le do eth0 do WSL (o Get-NetAdapter nem sempre
+                    # lista o vEthernet (WSL)).
+                    ws = preparo.wsl_subnet()
+                    if ws:
+                        net["wsl_subnet"] = ws
                     config, meta = motor.build_singbox_config_wsl(selected_exes, net, socks_host, socks_port)
                 else:
                     config, meta = motor.build_singbox_config(wg, selected_exes, net)

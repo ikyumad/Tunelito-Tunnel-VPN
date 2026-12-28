@@ -223,7 +223,7 @@ def tunnel_snapshot(reason: str) -> str:
         parts.append(_tail(motor.LOGS_DIR / "sing-box.log", 60))
         parts.append("--- windows: adaptadores, rotas, ips, processos, porta 19090 e proxy ---")
         parts.append(_ps(
-            "Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex,LinkSpeed | Format-Table -AutoSize | Out-String -Width 220; "
+            "Get-NetAdapter -IncludeHidden | Select-Object Name,InterfaceDescription,Status,ifIndex,LinkSpeed | Format-Table -AutoSize | Out-String -Width 220; "
             "Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Sort-Object RouteMetric,InterfaceMetric | Select-Object -First 25 DestinationPrefix,NextHop,InterfaceAlias,RouteMetric,InterfaceMetric | Format-Table -AutoSize | Out-String -Width 220; "
             "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object InterfaceAlias,IPAddress,PrefixLength | Format-Table -AutoSize | Out-String -Width 220; "
             "Get-Process Tunelito,tunelito-tunnel,sing-box -ErrorAction SilentlyContinue | Select-Object Name,Id,Path | Format-Table -AutoSize | Out-String -Width 220; "

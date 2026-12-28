@@ -548,6 +548,31 @@ def _proton_iface_up() -> bool:
     return bool(_tunnel_iface())
 
 
+def wsl_subnet() -> str | None:
+    """Rede do WSL2 (ex.: 172.19.176.0/20) lida de dentro do WSL (eth0).
+
+    O adaptador vEthernet (WSL) do Windows nem sempre aparece no
+    Get-NetAdapter (em alguns Windows 11 ele so aparece nas rotas/IPs), entao
+    a rede do WSL e lida do proprio eth0. Ela precisa ficar fora das rotas do
+    TUN do Windows (route_exclude_address): senao o trafego do WSL (inclusive
+    os pacotes WireGuard do Proton) entra no tunel do Windows, a volta pelo
+    NAT do WSL se perde e o proxy SOCKS para de responder.
+    """
+    try:
+        rc, out = wsl_run("ip -o -4 addr show dev eth0", timeout=15, quiet=True)
+    except Exception:
+        return None
+    m = re.search(r"inet (\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})", out or "")
+    if not m:
+        return None
+    try:
+        import ipaddress
+
+        return str(ipaddress.ip_interface(f"{m.group(1)}/{m.group(2)}").network)
+    except Exception:
+        return None
+
+
 def _bring_tunnel_up() -> bool:
     """Se a interface do tunel existe mas esta down, tenta levanta-la."""
     for name, up in _list_ifaces():
