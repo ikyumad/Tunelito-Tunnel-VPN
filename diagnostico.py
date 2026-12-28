@@ -227,12 +227,13 @@ def tunnel_snapshot(reason: str) -> str:
             gw = net.get("gateway") or {}
             phys = net.get("physical") or {}
             parts.append(
-                "gateway: {} (virtual={}, metrica={}, ip={}, index={})".format(
+                "gateway: {} (virtual={}, metrica={}, ip={}, index={}, mtu={})".format(
                     gw.get("alias") or "-",
                     gw.get("virtual"),
                     gw.get("metric"),
                     gw.get("ip") or "-",
                     gw.get("index"),
+                    gw.get("mtu") or "?",
                 )
             )
             parts.append(
@@ -245,6 +246,17 @@ def tunnel_snapshot(reason: str) -> str:
             )
         except Exception as e:
             parts.append(f"(erro ao detectar a rede: {e})")
+        parts.append("--- mtu: TUN (runtime/sing-box.json) ---")
+        try:
+            cfg = motor.read_json(motor.RUNTIME_DIR / "sing-box.json", {}) or {}
+            tun_mtu = None
+            for ib in cfg.get("inbounds") or []:
+                if isinstance(ib, dict) and ib.get("type") == "tun":
+                    tun_mtu = ib.get("mtu")
+                    break
+            parts.append(f"tun mtu: {tun_mtu if tun_mtu is not None else '?'}")
+        except Exception as e:
+            parts.append(f"(erro ao ler runtime/sing-box.json: {e})")
         parts.append("--- wg show all endpoints ---")
         parts.append(motor.wireguard_endpoints_text() or "(wg.exe ausente ou sem endpoints)")
         parts.append("--- windows: adaptadores, rotas, ips, processos, porta 19090 e proxy ---")

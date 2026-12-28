@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -3037,7 +3037,7 @@ class App:
                 gw = net.get("gateway") or {}
                 eps = meta.get("wireguard_endpoints") or []
                 diagnostico.log(
-                    "rede: fisica={} | gateway={} (virtual={}, metrica={}, ip={}) | direct={} | endpoints WireGuard={}".format(
+                    "rede: fisica={} | gateway={} (virtual={}, metrica={}, ip={}) | direct={} | endpoints WireGuard={} | mtu_tun={} (gateway mtu={})".format(
                         meta.get("physical_interface") or "-",
                         gw.get("alias") or "-",
                         gw.get("virtual"),
@@ -3045,6 +3045,8 @@ class App:
                         gw.get("ip") or "-",
                         meta.get("direct_interface") or meta.get("physical_interface") or "-",
                         ", ".join(eps) if eps else "(nenhum)",
+                        meta.get("tun_mtu") or motor.TUN_MTU_DEFAULT,
+                        gw.get("mtu") or "?",
                     ),
                     "INFO",
                 )

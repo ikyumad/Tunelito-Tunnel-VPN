@@ -128,12 +128,17 @@ foreach ($r in $routes) {
   $dns = Get-DnsClientServerAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
   $rm = if ($null -eq $r.RouteMetric) { 0 } else { [int]$r.RouteMetric }
   $im = if ($null -eq $r.InterfaceMetric) { 0 } else { [int]$r.InterfaceMetric }
+  $mtu = 0
+  $nif = Get-NetIPInterface -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($nif -and $nif.NlMtu) { $mtu = [int]$nif.NlMtu }
+  if (-not $mtu -and $a -and $a.MtuSize) { $mtu = [int]$a.MtuSize }
   $list += [pscustomobject]@{
     alias = $r.InterfaceAlias
     index = $r.InterfaceIndex
     nextHop = $r.NextHop
     routeMetric = $rm
     ifMetric = $im
+    mtu = $mtu
     virtual = [bool]($a.Virtual)
     description = "$($a.InterfaceDescription)"
     status = "$($a.Status)"
@@ -164,7 +169,7 @@ if ($wip) {
         if not isinstance(r, dict):
             continue
         r = dict(r)
-        for key in ("routeMetric", "ifMetric", "index", "prefix"):
+        for key in ("routeMetric", "ifMetric", "index", "prefix", "mtu"):
             try:
                 r[key] = int(r.get(key) or 0)
             except (TypeError, ValueError):
@@ -218,6 +223,7 @@ if ($wip) {
             "metric": g["routeMetric"] + g["ifMetric"],
             "routeMetric": g["routeMetric"],
             "ifMetric": g["ifMetric"],
+            "mtu": g["mtu"],
             "nextHop": g["nextHop"],
             "status": g["status"],
             "dns": g["dns"],
@@ -243,6 +249,7 @@ if ($wip) {
     return {
         "physical": physical,
         "gateway": gateway,
+        "gateway_mtu": gateway["mtu"] if gateway else 0,
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "proton_connected": bool(data.get("protonConnected")),
@@ -505,6 +512,36 @@ def _direct_outbounds_and_rules(net: dict, physical_alias: str, selected_rule: d
     return outbounds, rules, info
 
 
+TUN_MTU_DEFAULT = 1500
+TUN_MTU_MIN = 1280
+TUN_MTU_MAX = 1500
+
+
+def tun_mtu_for(net: dict) -> int:
+    """MTU do TUN: segue o MTU do gateway (outra VPN) quando conhecido e valido.
+
+    O TUN precisa caber no caminho por onde o resto do PC sai. Sem outra VPN o
+    gateway e a interface fisica (1500) -> TUN 1500. Com outra VPN full-tunnel
+    (ex.: Azure-SP-OpenNAT com MTU 1360) -> TUN 1360, para o MSS/TCP e os
+    datagramas dos apps nao marcados caberem no adaptador da outra VPN.
+    """
+    gw = net.get("gateway")
+    mtu = 0
+    if isinstance(gw, dict):
+        try:
+            mtu = int(gw.get("mtu") or 0)
+        except (TypeError, ValueError):
+            mtu = 0
+    if mtu <= 0:
+        try:
+            mtu = int(net.get("gateway_mtu") or 0)
+        except (TypeError, ValueError):
+            mtu = 0
+    if mtu <= 0:
+        return TUN_MTU_DEFAULT
+    return max(TUN_MTU_MIN, min(TUN_MTU_MAX, mtu))
+
+
 def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_port: int = CLASH_PORT) -> tuple[dict, dict]:
     physical = net.get("physical")
     if not physical:
@@ -526,6 +563,7 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
         f"{wg['server_ip']}/32",
     ]
     tun_address = pick_tun_address(lan_cidr, net.get("wsl_subnet"))
+    tun_mtu = tun_mtu_for(net)
     peer = {
         "address": wg["server_ip"],
         "port": wg["server_port"],
@@ -567,7 +605,7 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
                 "tag": "tun-in",
                 "interface_name": TUN_NAME,
                 "address": [tun_address],
-                "mtu": 1500,
+                "mtu": tun_mtu,
                 "auto_route": True,
                 "strict_route": False,
                 "dns_mode": "hijack",
@@ -603,6 +641,7 @@ def build_singbox_config(wg: dict, selected_exes: list[str], net: dict, clash_po
         "gateway_interface": direct_info["gateway_interface"],
         "direct_interface": direct_info["direct_interface"],
         "wireguard_endpoints": direct_info["wireguard_endpoints"],
+        "tun_mtu": tun_mtu,
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "tunnel_dns": tunnel_dns,
@@ -634,6 +673,7 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
     if net.get("wsl_subnet"):
         exclude.append(net["wsl_subnet"])
     tun_address = pick_tun_address(lan_cidr, net.get("wsl_subnet"))
+    tun_mtu = tun_mtu_for(net)
     direct_outbounds, route_rules, direct_info = _direct_outbounds_and_rules(
         net, iface_name, {"process_name": names, "action": "route", "outbound": WSL_TAG}
     )
@@ -666,7 +706,7 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
                 "tag": "tun-in",
                 "interface_name": TUN_NAME,
                 "address": [tun_address],
-                "mtu": 1500,
+                "mtu": tun_mtu,
                 "auto_route": True,
                 "strict_route": False,
                 "dns_mode": "hijack",
@@ -701,6 +741,7 @@ def build_singbox_config_wsl(selected_exes: list[str], net: dict, socks_host: st
         "gateway_interface": direct_info["gateway_interface"],
         "direct_interface": direct_info["direct_interface"],
         "wireguard_endpoints": direct_info["wireguard_endpoints"],
+        "tun_mtu": tun_mtu,
         "lan_cidr": lan_cidr,
         "local_dns": local_dns,
         "socks_host": socks_host,
