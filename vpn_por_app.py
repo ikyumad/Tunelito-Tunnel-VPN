@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR
@@ -3304,7 +3304,7 @@ class App:
                     self.physical_iface = meta.get("physical_interface") or self.physical_iface
                     self.tunnel_delay = None
                     apps_txt = ", ".join(sorted(self.selected))
-                    iface = str(meta.get("physical_interface", ""))
+                    iface = str(meta.get("direct_interface") or meta.get("physical_interface") or "")
                     if meta.get("mode") == motor.MODE_WSL:
                         detail = self.tr("detail_on_wsl", apps=apps_txt, iface=iface)
                     else:
