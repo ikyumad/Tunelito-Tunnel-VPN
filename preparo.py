@@ -645,6 +645,22 @@ def _check_logged_in() -> None:
     raise _login_error(last or out)
 
 
+def _force_wireguard_protocol() -> None:
+    """Garante protocolo WireGuard no CLI do Proton (evita o protun-smart).
+
+    O CLI 7.0.0 escolhe "protun-smart" por padrao para contas gratis quando a
+    flag LinuxProtunDefaultForFree esta ligada para a conta; no WSL2 o protun
+    conecta e cai em seguida (DeviceDisconnected) e o proton0 nunca aparece.
+    O script grava "protocol": "wireguard" em ~/.config/Proton/VPN/settings.json
+    do usuario do CLI, preservando as demais configuracoes.
+    """
+    try:
+        script = stage_script("forcar_wireguard.py")
+        wsl_run(f"timeout 20 python3 '{win_to_wsl_path(script)}'", timeout=30)
+    except Exception:
+        pass
+
+
 def _cleanup_proton_state() -> None:
     """Remove sobras de tentativas anteriores antes de conectar o Proton.
 
@@ -655,7 +671,8 @@ def _cleanup_proton_state() -> None:
     estoura o timeout de 10s e o connect falha mesmo com o tunel tendo subido
     (erro "o Proton VPN disse que conectou, mas a interface do tunel nao
     apareceu"). Limpar conexoes e interfaces do kill switch antes de conectar
-    evita esse estado.
+    evita esse estado. Tambem forca o protocolo WireGuard (ver
+    ``_force_wireguard_protocol``).
     """
     cmds = [
         "nmcli con delete pvpn-killswitch-ipv6",
@@ -670,6 +687,7 @@ def _cleanup_proton_state() -> None:
         "ip link del dummy0",
     ]
     wsl_run("; ".join(f"{c} 2>/dev/null" for c in cmds) + "; true", timeout=30, root=True)
+    _force_wireguard_protocol()
 
 
 def _connect_proton(progress) -> dict:

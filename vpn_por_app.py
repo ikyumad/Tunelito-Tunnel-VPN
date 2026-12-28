@@ -28,7 +28,7 @@ import motor  # noqa: E402
 import preparo  # noqa: E402
 
 APP_NAME = "Tunelito"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 APP_TITLE = f"{APP_NAME} — Proton VPN"
 APP_USER_MODEL_ID = "Tunelito.App.1"
 RES_DIR = motor.RES_DIR

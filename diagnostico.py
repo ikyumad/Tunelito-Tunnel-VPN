@@ -150,24 +150,27 @@ def snapshot(reason: str) -> str:
         parts.append(f"dados: {motor.BASE_DIR}  log: {log_path()}")
         user = preparo.WSL_USER or preparo.DEFAULT_LINUX_USER
         wsl_cmds = [
-            ("interfaces", "ip -o link show"),
-            ("enderecos", "ip -o addr show"),
-            ("rotas", "ip route; ip -6 route"),
-            ("nm-conexoes", "nmcli -t con show"),
-            ("nm-ativas", "nmcli -t con show --active"),
-            ("nm-dispositivos", "nmcli -t dev status"),
-            ("servicos", "systemctl is-active NetworkManager proton-socks me.proton.vpn.split_tunneling.service"),
-            ("proton-status", preparo._proton("status")),
-            ("proton-info", preparo._proton("info")),
-            ("proton-config", preparo._proton("config list")),
-            ("cli-log", f"tail -n 150 /home/{user}/.cache/Proton/VPN/logs/vpn-cli.log"),
-            ("nm-journal", "journalctl -u NetworkManager -n 100 --no-pager"),
-            ("socks-journal", "journalctl -u proton-socks -n 40 --no-pager"),
-            ("socks-status", "systemctl status proton-socks --no-pager -n 20"),
-            ("resolv", "cat /etc/resolv.conf"),
+            ("interfaces", "ip -o link show", False),
+            ("enderecos", "ip -o addr show", False),
+            ("rotas", "ip route; ip -6 route", False),
+            ("nm-conexoes", "nmcli -t con show", False),
+            ("nm-ativas", "nmcli -t con show --active", False),
+            ("nm-dispositivos", "nmcli -t dev status", False),
+            ("servicos", "systemctl is-active NetworkManager proton-socks me.proton.vpn.split_tunneling.service", False),
+            ("proton-status", preparo._proton("status"), False),
+            ("proton-info", preparo._proton("info"), False),
+            ("proton-config", preparo._proton("config list"), False),
+            ("proton-settings", f"cat /home/{user}/.config/Proton/VPN/settings.json", False),
+            ("cli-protocolo", f"grep -a CONN.CONNECT:START /home/{user}/.cache/Proton/VPN/logs/vpn-cli.log | tail -5", False),
+            ("cli-log", f"tail -n 150 /home/{user}/.cache/Proton/VPN/logs/vpn-cli.log", False),
+            ("nm-journal", "journalctl -u NetworkManager -n 100 --no-pager", True),
+            ("protun-journal", "journalctl -u nm-protun -n 60 --no-pager", True),
+            ("socks-journal", "journalctl -u proton-socks -n 40 --no-pager", True),
+            ("socks-status", "systemctl status proton-socks --no-pager -n 20", False),
+            ("resolv", "cat /etc/resolv.conf", False),
         ]
-        for name, cmd in wsl_cmds:
-            rc, out = preparo.wsl_run(cmd, timeout=25, quiet=True)
+        for name, cmd, root in wsl_cmds:
+            rc, out = preparo.wsl_run(cmd, timeout=25, quiet=True, root=root)
             parts.append(f"--- {name}: {cmd} (rc={rc}) ---")
             parts.append(out[:6000] if out else "(sem saida)")
         parts.append("--- windows: adaptadores e processos ---")

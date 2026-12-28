@@ -3,7 +3,7 @@
 [![Licença: GPL-3.0](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue.svg)](LICENSE)
 [![Windows 11](https://img.shields.io/badge/Windows-11%20x64-0078D6?logo=windows&logoColor=white)](#o-que-voc%C3%AA-precisa)
 ![Idiomas](https://img.shields.io/badge/idiomas-20-orange)
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.3-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.4-green)](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)
 
 **Português (Brasil)** · [English](#english)
 
@@ -55,11 +55,11 @@ flowchart LR
 
 ### 1. Baixe o instalador
 
-Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.3.exe`**.
+Vá em **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** e baixe o arquivo **`Tunelito-Setup-1.0.4.exe`**.
 
 ### 2. Execute o instalador
 
-Dê dois cliques em `Tunelito-Setup-1.0.3.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
+Dê dois cliques em `Tunelito-Setup-1.0.4.exe`. O Windows vai pedir permissão de administrador — clique em **Sim**. Siga as telas (Avançar → Instalar → Concluir).
 
 O instalador cria:
 - o atalho **Tunelito** na Área de Trabalho e no Menu Iniciar;
@@ -130,7 +130,17 @@ Não. A senha é digitada no assistente e usada apenas para fazer login no CLI o
 - **"O app Proton VPN do Windows está conectado"**: desconecte o app do Windows (ou use o botão **Desconectar Proton VPN** em **Avançado**). O modo WSL2 exige o app do Windows desconectado.
 - **"O proxy SOCKS não respondeu"**: clique em **Reconectar**. Se continuar, abra o assistente e rode **Configurar tudo automaticamente** de novo.
 - **Um aplicativo marcado não aparece na lista**: use **Adicionar app** e escolha o `.exe` dele.
-- **Nada funciona e eu quero ver o que houve**: abra os logs em `%LOCALAPPDATA%\Tunelito\logs\`.
+- **Nada funciona e eu quero ver o que houve**: abra o log detalhado em `C:\Program Files\Tunelito\logs\tunelito.log` (ou use **Avançado → Abrir pasta do log**). O log simples da interface fica em `%LOCALAPPDATA%\Tunelito\logs\app.log`.
+
+### Enviar o log ao abrir uma issue
+
+Se algo der errado, o Tunelito grava um **log detalhado** na pasta do programa:
+
+`C:\Program Files\Tunelito\logs\tunelito.log`
+
+Ele registra cada comando executado no WSL com a saída e, quando ocorre um erro, junta um retrato completo do estado (interfaces, conexões do NetworkManager, status do CLI do Proton, últimas linhas do log do Proton, adaptadores do Windows). Em **Avançado → Atualizações** há o botão **Abrir pasta do log**.
+
+Ao abrir uma [issue](https://github.com/ikyumad/Tunelito-Tunnel-VPN/issues) no GitHub, **anexe esse arquivo** (`tunelito.log`) junto com a descrição do problema — é só arrastar o arquivo para a caixa de texto da issue. Com ele fica muito mais fácil descobrir a causa e corrigir.
 
 ## Como funciona por dentro (para curiosos e desenvolvedores)
 
@@ -158,7 +168,7 @@ Requisitos: Windows 11 x64, Python 3.11+ (testado com 3.13), Pillow, PyInstaller
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # gera dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.3.exe
+python scripts/build.py --installer  # gera também dist\Tunelito-Setup-1.0.4.exe
 ```
 
 O build baixa o release oficial do **sing-box 1.14.11** (com verificação de SHA-256) e o **rcedit**, renomeia o sing-box para `tunelito-tunnel.exe` e aplica o ícone/metadados do Tunelito. O `Tunelito.exe` é gerado com PyInstaller (`--onedir --windowed`), com o arquivo de versão `build/version_info.txt` e o ícone `assets/icon.ico`.
@@ -256,9 +266,9 @@ flowchart LR
 
 ### How to install (step by step)
 
-**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.3.exe`**.
+**1. Download the installer.** Go to **[Releases](https://github.com/ikyumad/Tunelito-Tunnel-VPN/releases/latest)** and download **`Tunelito-Setup-1.0.4.exe`**.
 
-**2. Run the installer.** Double-click `Tunelito-Setup-1.0.3.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
+**2. Run the installer.** Double-click `Tunelito-Setup-1.0.4.exe`. Windows will ask for administrator permission — click **Yes**. Follow the screens (Next → Install → Finish). The installer creates the **Tunelito** shortcut on the Desktop and in the Start Menu, the elevated **Tunelito** scheduled task (so the app opens with the privileges it needs without asking for a password every time) and installs the program to `C:\Program Files\Tunelito\`.
 
 **3. Open Tunelito.** Click the **Tunelito** shortcut. On first run the **setup wizard** opens and does the heavy lifting, with no terminal:
 
@@ -314,7 +324,17 @@ flowchart LR
 - **"The Windows Proton VPN app is connected"**: disconnect the Windows app (or use the **Disconnect Proton VPN** button in **Advanced**). WSL2 mode requires the Windows app to be disconnected.
 - **"The SOCKS proxy did not respond"**: click **Reconnect**. If it persists, open the wizard and run **Set everything up automatically** again.
 - **A selected app is not in the list**: use **Add app** and pick its `.exe`.
-- **Nothing works and I want to see what happened**: open the logs in `%LOCALAPPDATA%\Tunelito\logs\`.
+- **Nothing works and I want to see what happened**: open the detailed log at `C:\Program Files\Tunelito\logs\tunelito.log` (or use **Advanced → Open log folder**). The simple UI log is in `%LOCALAPPDATA%\Tunelito\logs\app.log`.
+
+### Sending the log when opening an issue
+
+If something goes wrong, Tunelito writes a **detailed log** in the program folder:
+
+`C:\Program Files\Tunelito\logs\tunelito.log`
+
+It records every command run in WSL with its output and, when an error happens, attaches a full snapshot of the state (interfaces, NetworkManager connections, Proton CLI status, last lines of the Proton log, Windows adapters). In **Advanced → Updates** there is the **Open log folder** button.
+
+When you open an [issue](https://github.com/ikyumad/Tunelito-Tunnel-VPN/issues) on GitHub, **attach that file** (`tunelito.log`) along with the problem description — just drag the file into the issue text box. It makes finding and fixing the cause much easier.
 
 ### How it works inside (for the curious and developers)
 
@@ -342,7 +362,7 @@ Requirements: Windows 11 x64, Python 3.11+ (tested with 3.13), Pillow, PyInstall
 ```powershell
 python -m pip install --user pillow pyinstaller
 python scripts/build.py              # builds dist\Tunelito\ (Tunelito.exe + tunelito-tunnel.exe + docs)
-python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.3.exe
+python scripts/build.py --installer  # also builds dist\Tunelito-Setup-1.0.4.exe
 ```
 
 The build downloads the official **sing-box 1.14.11** release (with SHA-256 verification) and **rcedit**, renames sing-box to `tunelito-tunnel.exe` and applies Tunelito's icon/metadata. `Tunelito.exe` is built with PyInstaller (`--onedir --windowed`), with the version file `build/version_info.txt` and the icon `assets/icon.ico`.

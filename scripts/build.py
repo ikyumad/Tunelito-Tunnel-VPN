@@ -2,7 +2,7 @@
 
 Uso:
   python scripts/build.py            # gera dist/Tunelito/ (exe + tunel + docs)
-  python scripts/build.py --installer  # gera tambem dist/Tunelito-Setup-1.0.3.exe
+  python scripts/build.py --installer  # gera tambem dist/Tunelito-Setup-1.0.4.exe
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ BUILD = ROOT / "build"
 CACHE = BUILD / "cache"
 DIST = ROOT / "dist"
 APP_NAME = "Tunelito"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 SING_BOX_VERSION = "1.14.11"
 SING_BOX_URL = f"https://github.com/SagerNet/sing-box/releases/download/v{SING_BOX_VERSION}/sing-box-{SING_BOX_VERSION}-windows-amd64.zip"
 SING_BOX_SHA256 = "221a7ecb4e3caa723f77976ed4e085d625f54d776d1425492aeef4a90cb814d6"
